@@ -15,6 +15,7 @@ export default function Overview() {
   const [orgName, setOrgName] = useState("");
   const [projName, setProjName] = useState("");
   const [orgProjects, setOrgProjects] = useState<any[]>([]);
+  const [connMsg, setConnMsg] = useState("");
 
   async function load() {
     try {
@@ -25,7 +26,8 @@ export default function Overview() {
       try {
         const d = await api(`/v1/projects/${getProject()}/executions?limit=20`);
         setExecs(d.executions || []);
-      } catch (e: any) { setErr(String(e.message || e)); }
+        setConnMsg(`Connected — ${d.total} execution${d.total === 1 ? "" : "s"} in this project.`);
+      } catch (e: any) { setErr(String(e.message || e)); setConnMsg(""); }
       try {
         const me = await api(`/v1/projects/${getProject()}`);
         const org = await api(`/v1/organizations/${me.org_id}/projects`);
@@ -112,9 +114,15 @@ export default function Overview() {
               </div>
             </div>
             <div className="row" style={{ marginTop: 14 }}>
-              <button className="btn" onClick={() => { setCreds(key.trim(), proj.trim()); load(); }}>Connect</button>
+              <button className="btn" onClick={async () => {
+                if (!key.trim() || !proj.trim()) { setConnMsg("Enter both your API key and project ID first."); return; }
+                setCreds(key.trim(), proj.trim());
+                setConnMsg("Connecting…");
+                load();
+              }}>Connect</button>
               <span className="small muted">First run: POST <code>/v1/auth/bootstrap</code>, or create an account.</span>
             </div>
+            {connMsg && <p className="small" role="status" style={{ marginTop: 10, fontWeight: connMsg.startsWith("Connected") ? 600 : 400 }}>{connMsg}</p>}
           </>)}
 
           {mode === "login" && (<>

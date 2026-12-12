@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.2 — 2026-12-12
+
+- Connect button now gives explicit feedback (“Connected — N executions…”)
+  instead of failing silently; covered by browser E2E.
+- Browser E2E extended to 11 checks (fresh-browser Connect flow,
+  Datasets/Evaluations/Gates pages).
+- Live dashboard cleaned of load-test rows (202 removed after backup;
+  11 real executions remain).
+
 ## v1.1.1 — 2026-12-12
 
 - Replay results render as a compact summary (raw JSON behind a toggle)

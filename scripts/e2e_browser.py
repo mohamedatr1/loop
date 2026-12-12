@@ -34,6 +34,14 @@ def check(label, cond):
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
     page = browser.new_page(viewport={"width": 1400, "height": 900})
+    # Fresh-browser Connect-button test (manual credential entry flow)
+    page.goto("http://localhost:3000/", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_selector("#k", timeout=20000)
+    page.fill("#k", KEY)
+    page.fill("#p", PID)
+    page.get_by_role("button", name="Connect", exact=True).click()
+    page.wait_for_selector("text=Connected —", timeout=20000)
+    check("Connect button gives confirmation feedback", "Connected —" in page.inner_text("body"))
     page.goto(LINK, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(3000)
     body = page.inner_text("body")
@@ -41,8 +49,8 @@ with sync_playwright() as p:
     check("overview recent executions loaded", "load" in body.lower() or "support" in body.lower())
 
     page.goto("http://localhost:3000/executions", wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_selector("text=load-t0-24", timeout=20000)
-    check("executions list shows live data", "load-t0-24" in page.inner_text("body"))
+    page.wait_for_selector("text=real-order-status", timeout=20000)
+    check("executions list shows live data", "real-order-status" in page.inner_text("body"))
 
     page.goto(f"http://localhost:3000/executions/{target['id']}", wait_until="domcontentloaded", timeout=60000)
     page.wait_for_selector("text=Timeline", timeout=20000)
