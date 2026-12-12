@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.4.0 — 2026-12-12 (security hardening release)
+
+- **Storage security rewrite**: versioned, per-project-namespaced payload
+  references; reserved-field quarantine at ingestion; traversal/symlink/
+  integrity protections; retention & project deletion now clean blobs;
+  orphan sweep tooling. (Audit: `FINAL_AUDIT.md` F1–F3, F10.)
+- **SDK delivery guarantees**: stable batch IDs as idempotency keys,
+  retain-until-acknowledged queues in both SDKs, crash-safe persistent
+  spool for Python strict mode (hard-kill recovery tested), honest drop
+  counters for best-effort. See `FINAL_RELEASE_REPORT.md`.
+- Judge-only evaluations can never pass gates; cross-project dataset
+  versions rejected; SSRF guards on webhooks/judge; replay corruption
+  warnings. MIT LICENSE added.
+
 ## v1.3.0 — 2026-12-12
 
 - **Next.js 16.5 + React 19 upgrade** — dependency audits now clean
