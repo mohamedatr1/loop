@@ -15,6 +15,8 @@ export default function TraceDetail({ params }: { params: { id: string } }) {
   const [events, setEvents] = useState<any[]>([]);
   const [err, setErr] = useState("");
   const [replayMsg, setReplayMsg] = useState("");
+  const [replayResult, setReplayResult] = useState<any>(null);
+  const [promoteMsg, setPromoteMsg] = useState("");
 
   async function load() {
     const p = getProject();
@@ -33,8 +35,9 @@ export default function TraceDetail({ params }: { params: { id: string } }) {
         method: "POST",
         body: JSON.stringify({ execution_id: params.id, mode, approved: mode === "live", config: { tool_allowlist: [] } }),
       });
-      setReplayMsg(JSON.stringify(r.result, null, 2));
-    } catch (e: any) { setReplayMsg(`Replay refused: ${e.message}`); }
+      setReplayResult(r.result);
+      setReplayMsg("");
+    } catch (e: any) { setReplayResult(null); setReplayMsg(`Replay refused: ${e.message}`); }
   }
 
   if (err) return (<div><a className="back-link" href="/executions">← All executions</a><div className="notice"><strong>Error.</strong> {err}</div></div>);
@@ -53,8 +56,8 @@ export default function TraceDetail({ params }: { params: { id: string } }) {
             const p = getProject();
             try {
               const r = await api(`/v1/projects/${p}/executions/${params.id}/promote`, { method: "POST", body: "{}" });
-              setReplayMsg(`Promoted to dataset "${r.dataset_name}" v${r.version_no} as case "${r.case_key}". Open Datasets to see it, or run it from Evaluations.`);
-            } catch (e: any) { setReplayMsg(`Promote failed: ${e.message}`); }
+              setPromoteMsg(`Promoted to dataset "${r.dataset_name}" v${r.version_no} as case "${r.case_key}". Open Datasets to see it, or run it from Evaluations.`);
+            } catch (e: any) { setPromoteMsg(`Promote failed: ${e.message}`); }
           }}>Promote to dataset</button>
           <button className="btn secondary" onClick={() => replay("recorded")}>Recorded replay</button>
           <button className="btn danger" onClick={() => replay("live")}>Live rerun (mocked tools)</button>
@@ -69,7 +72,31 @@ export default function TraceDetail({ params }: { params: { id: string } }) {
         <div><div className="stat-label">Spans / events</div><div className="stat-value">{(ex.spans || []).length} / {ex.event_count}</div><div className="stat-note">Nested structure preserved</div></div>
       </div>
 
-      {replayMsg && (<section className="section"><div className="section-head"><div className="section-title">Replay result</div></div><pre>{replayMsg}</pre></section>)}
+      {promoteMsg && <div className="notice" style={{ marginTop: 16 }} role="status">{promoteMsg}</div>}
+
+      {replayResult && (
+        <section className="section">
+          <div className="section-head"><div><div className="section-title">Replay result</div>
+          <div className="section-desc">{replayResult.mode === "live"
+            ? "Controlled simulation — tools mocked unless allowlisted. No external calls were made."
+            : "Deterministic reconstruction from the recording. No external side effects."}</div></div></div>
+          <div className="box box-pad">
+            <dl className="kv">
+              <dt>Mode</dt><dd>{replayResult.mode}</dd>
+              {replayResult.event_count != null && <><dt>Events reconstructed</dt><dd>{replayResult.event_count}</dd></>}
+              {replayResult.counts && <><dt>Tool calls</dt><dd>{replayResult.counts.tool_calls}</dd><dt>Model calls</dt><dd>{replayResult.counts.model_calls}</dd><dt>Errors</dt><dd>{replayResult.counts.errors}</dd></>}
+              {replayResult.side_effects && <><dt>Side effects</dt><dd>{replayResult.side_effects}</dd></>}
+              {replayResult.external_calls_made != null && <><dt>External calls made</dt><dd>{replayResult.external_calls_made}</dd></>}
+              {Array.isArray(replayResult.blocked_tools) && replayResult.blocked_tools.length > 0 && <><dt>Blocked tools (mocked)</dt><dd>{replayResult.blocked_tools.join(", ")}</dd></>}
+            </dl>
+            <details style={{ marginTop: 12 }}>
+              <summary className="small muted" style={{ cursor: "pointer", fontWeight: 550 }}>Raw replay data (JSON)</summary>
+              <pre style={{ marginTop: 8 }}>{JSON.stringify(replayResult, null, 2)}</pre>
+            </details>
+          </div>
+        </section>
+      )}
+      {replayMsg && (<section className="section"><div className="section-head"><div className="section-title">Replay result</div></div><div className="notice">{replayMsg}</div></section>)}
 
       <section className="section">
         <div className="section-head">

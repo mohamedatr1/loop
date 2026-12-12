@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.1 — 2026-12-12
+
+- Replay results render as a compact summary (raw JSON behind a toggle)
+  instead of a full-page dump.
+- Extended Playwright browser E2E: Datasets/Evaluations/Gates pages
+  click-through (10/10 checks); caught & fixed a CORS origin bug.
+- One-command launchers `start.ps1` / `start.sh` (PostgreSQL keeper +
+  backend + dashboard + browser open) for non-technical users.
+
 ## v1.1.0 — 2026-12-12
 
 - **Promote to dataset**: one-click promotion of any recorded execution into

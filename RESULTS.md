@@ -125,7 +125,8 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 | `python scripts/seed_real_data.py` | 4 fresh live muse-ember executions on dashboard (incl. honest partial refund handling: eval 0.667, judge 0.85 pass, gate correctly fails the regressed run) |
 | `python scripts/production_check.py` | **0 FAIL** (1 WARN: bootstrap token — already initialized) |
 | `python scripts/load_test.py` (live PostgreSQL) | 200 executions concurrent in 8.27s (24.2/s local), 500-event trace 0.65s, dedupe storm exactly 4/20 accepted, 60 concurrent reads 1.6s, **0 errors** |
-| `python scripts/e2e_browser.py` (Playwright/Chromium) | **ALL PASS** — connect link → overview → executions list → real trace → Promote button → Recorded replay button, all via real UI clicks (`dashboard-proof.png`) |
+| `python scripts/e2e_browser.py` (Playwright/Chromium) | **ALL PASS (10/10)** — connect link → overview → executions list → real trace → Promote → Recorded replay summary → Datasets (promoted-cases visible) → Evaluations (schedules) → Gates, all real UI clicks (`dashboard-proof.png`); caught & fixed a CORS bug |
+| `start.ps1` / `start.sh` | One-command launcher verified paths (PostgreSQL keeper + backend + frontend + browser) |
 | Promote-to-dataset + `/metrics` | Verified in suite (47 tests) + live browser click |
 | `python scripts/backup_drill.py` | PG→restore exact match: 213 executions, 1,393 events, all tables equal |
 | `python scripts/rotate_keys.py` | New owner key minted+verified, bootstrap key revoked (401 confirmed) |

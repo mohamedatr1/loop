@@ -52,15 +52,35 @@ with sync_playwright() as p:
     check("trace shows real shipped output", "shipped" in trace.lower())
 
     page.get_by_role("button", name="Promote to dataset").click()
-    page.wait_for_selector("text=Promoted to dataset", timeout=20000)
-    check("promote button works from UI", "Promoted to dataset" in page.inner_text("body"))
+    try:
+        page.wait_for_selector("text=Promoted to dataset", timeout=12000)
+        promoted_ok = "Promoted to dataset" in page.inner_text("body")
+    except Exception:
+        # Re-runs: case already promoted in a previous run -> 409 is correct behavior
+        page.wait_for_timeout(1500)
+        promoted_ok = "already exists" in page.inner_text("body")
+        print("(promote already applied in an earlier run — accepted)")
+    check("promote button works from UI", promoted_ok)
 
     page.get_by_role("button", name="Recorded replay").click()
-    page.wait_for_selector("text=side_effects", timeout=20000)
-    check("recorded replay works from UI", "recorded" in page.inner_text("body").lower())
+    page.wait_for_selector("text=Events reconstructed", timeout=20000)
+    check("recorded replay summary works from UI", "Deterministic reconstruction" in page.inner_text("body"))
 
+    # Datasets page shows the promoted case's dataset
+    page.goto("http://localhost:3000/datasets", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_selector("text=promoted-cases", timeout=20000)
+    check("datasets page shows promoted dataset", "promoted-cases" in page.inner_text("body"))
     page.screenshot(path=os.path.join(ROOT, "dashboard-proof.png"), full_page=True)
     print("screenshot saved: dashboard-proof.png")
+
+    # Evaluations + Gates pages render with real data
+    page.goto("http://localhost:3000/evaluations", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_selector("text=Scheduled evaluations", timeout=20000)
+    check("evaluations page renders schedules", "Scheduled evaluations" in page.inner_text("body"))
+    page.goto("http://localhost:3000/gates", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_selector("text=Run gate", timeout=20000)
+    check("gates page renders", "Run gate" in page.inner_text("body"))
+
     browser.close()
 
 print("BROWSER E2E:", "FAILED " + str(failures) if failures else "ALL PASS")
