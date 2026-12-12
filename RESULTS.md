@@ -124,7 +124,8 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 | `python scripts/run_postgres_tests.py` | **81 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
 | `python scripts/check_versions.py` | OK — all packages at 1.5.0 from single source |
 | `bandit -r backend/app` | 0 medium/high (2 low) |
-| SDK reliability | Python 16 tests (stable IDs, strict retention, spool kill/corruption recovery); TS 8 tests (parity) |
+| SDK reliability | Python 16 tests (stable IDs, strict retention, spool kill/corruption recovery); TS 11 tests (parity incl. spool kill/recovery) |
+| SSRF/OIDC closure | Pinned-IP transport + DB-backed OIDC state adversarial suites pass (test_ssrf, test_oidc_multi) |
 | Storage security | traversal/forgery/cross-tenant/symlink regressions pass; reserved refs quarantined |
 | Dependency audits | frontend npm audit **0 vulnerabilities** (Next 16.5/React 19), sdk-ts 0, pip-audit clean |
 | GitHub Actions CI | test + frontend/audit + Docker builds + browser-E2E jobs (`.github/workflows/ci.yml`); Dependabot weekly |

@@ -67,9 +67,9 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **68 passed** (SQLite;
-  incl. storage-security, hardening, spool/kill-recovery suites).
-- `python scripts/run_postgres_tests.py` → **68 passed** on real PostgreSQL
+- `python -m pytest backend/tests sdk/tests -q` → **81 passed** (SQLite;
+  incl. storage-security, SSRF, OIDC-multi-instance, spool/kill suites).
+- `python scripts/run_postgres_tests.py` → **81 passed** on real PostgreSQL
   16.2 (pgserver cluster, no Docker).
 - Dependency audits: frontend (Next 16.5.1/React 19.3.1) 0 vulnerabilities,
   sdk-ts 0, pip-audit clean on backend requirements.
@@ -85,7 +85,7 @@ key in browser localStorage (documented tradeoff).
   load test 200 concurrent executions 24.2/s local, dedupe storm exact,
   0 errors; backup/restore drill exact (213 executions, 1,393 events);
   owner key rotated (old key 401). Release tagged `v1.0.0`.
-- `npm test` in `sdk-ts/` → **8 passed** (node:test, TypeScript SDK parity:
+- `npm test` in `sdk-ts/` → **11 passed** (node:test, TypeScript SDK parity:
   stable IDs, strict retention, drop counters).
 - Live verification after final restart: register 201 / wrong-password 401 /
   login 200, webhook configure+test, security headers present, all 8 frontend
@@ -145,7 +145,7 @@ hidden — route indeterminate results to human review in your workflow.
 | Accounts: register/login (PBKDF2, rate-limited), dashboard sign-in UI | VERIFIED |
 | Signed webhooks on gate completion (HMAC, Slack-compatible) | VERIFIED |
 | Anthropic Messages adapter (contract-tested) + OpenAI chat/responses styles | VERIFIED (live completion verified via OpenCode Go gateway) |
-| TypeScript SDK (sdk-ts: queue/retry/strict semantics, node:test 5/5) | VERIFIED |
+| TypeScript SDK (sdk-ts: queue/retry/strict semantics + fs spool, node:test 11/11) | VERIFIED |
 | Security headers middleware | VERIFIED |
 | Scheduled evaluations (run-due) + UI management | VERIFIED |
 | Monthly execution quotas enforced at ingestion | VERIFIED |
@@ -155,7 +155,8 @@ hidden — route indeterminate results to human review in your workflow.
 | Promote execution → dataset test case (API + UI button) | VERIFIED |
 | Prometheus `/metrics` (counts only) | VERIFIED |
 | Real-browser dashboard E2E (Playwright click-through) | VERIFIED — caught & fixed a real CORS bug |
-| Visual dataset editor, audit viewer, execution search, password reset | VERIFIED (tests + browser E2E 13/13) |
+| Visual dataset editor, audit viewer, execution search, password reset | VERIFIED (tests + browser E2E 16/16) |
+| SSRF pinned-IP transport + DNS-rebinding/multi-instance OIDC + TS spool | VERIFIED (adversarial suites; see FINAL_RELEASE_REPORT v1.5.0 closure) |
 | Payload offload (local FS) transparency | VERIFIED (S3 backend implemented, untested without bucket/boto3) |
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |

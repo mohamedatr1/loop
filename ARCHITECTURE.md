@@ -21,9 +21,10 @@ wall-clock alone. Idempotency: client_event_id unique per project + batch
 idempotency key.
 ```
 
-Module map: backend/app/{main,models,schemas,security,redaction,
-evaluators,replay,compare,gates,cli,routers}.py; sdk/loop_sdk/{client,
-providers}.py; frontend/app/*.
+Module map: backend/app/{main (API+schemas inline),models,security,
+redaction,storage,netguard,evaluators,judge,replay,gates,backup,version,
+cli}.py; sdk/loop_sdk/{client,providers}.py; sdk-ts/src/client.ts;
+frontend/app/*.
 
 Versioning: API under /v1; event schema_version field required; unknown
 versions quarantined with explicit errors, never silently coerced.

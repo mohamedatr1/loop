@@ -29,6 +29,8 @@ Scheduled evaluations: POST /v1/projects/{id}/schedules/run-due from cron, e.g.
   curl -X POST -H "Authorization: Bearer $KEY" https://YOUR_DOMAIN/api/v1/projects/$PID/schedules/run-due
 SSO (optional): set LOOP_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET/REDIRECT_URI;
 users sign in via GET /v1/auth/oidc/authorize-url → POST /v1/auth/oidc/callback.
+State is DB-backed (oidc_states, PKCE+nonce, atomic single-use) so callbacks
+work across instances; PostgreSQL is required for multi-instance OIDC.
 Pre-flight: python scripts/production_check.py (must show 0 FAIL).
 SDK strict spool: pass spool_dir="/var/lib/loop/spool" (0600 files, quota via
 max_spool_bytes) for crash-safe delivery; corrupt files land in spool/corrupt/.

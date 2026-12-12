@@ -1,6 +1,6 @@
 # Loop — Complete Project (docs + codebase)
 
-Generated: 2026-12-12 23:16 UTC by `scripts/generate_all_project.py`.
+Generated: 2026-12-12 23:34 UTC by `scripts/generate_all_project.py`.
 
 Excludes caches/temp/binaries/lockfiles and ALL secret files (`.env`, `.env.provider`, `.dev-creds.txt`, `pg_uri_live.txt`) — configure real secrets from `.env.example` / `.env.production.example`.
 
@@ -427,9 +427,10 @@ wall-clock alone. Idempotency: client_event_id unique per project + batch
 idempotency key.
 ```
 
-Module map: backend/app/{main,models,schemas,security,redaction,
-evaluators,replay,compare,gates,cli,routers}.py; sdk/loop_sdk/{client,
-providers}.py; frontend/app/*.
+Module map: backend/app/{main (API+schemas inline),models,security,
+redaction,storage,netguard,evaluators,judge,replay,gates,backup,version,
+cli}.py; sdk/loop_sdk/{client,providers}.py; sdk-ts/src/client.ts;
+frontend/app/*.
 
 Versioning: API under /v1; event schema_version field required; unknown
 versions quarantined with explicit errors, never silently coerced.
@@ -942,6 +943,8 @@ Scheduled evaluations: POST /v1/projects/{id}/schedules/run-due from cron, e.g.
   curl -X POST -H "Authorization: Bearer $KEY" https://YOUR_DOMAIN/api/v1/projects/$PID/schedules/run-due
 SSO (optional): set LOOP_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET/REDIRECT_URI;
 users sign in via GET /v1/auth/oidc/authorize-url → POST /v1/auth/oidc/callback.
+State is DB-backed (oidc_states, PKCE+nonce, atomic single-use) so callbacks
+work across instances; PostgreSQL is required for multi-instance OIDC.
 Pre-flight: python scripts/production_check.py (must show 0 FAIL).
 SDK strict spool: pass spool_dir="/var/lib/loop/spool" (0600 files, quota via
 max_spool_bytes) for crash-safe delivery; corrupt files land in spool/corrupt/.
@@ -1065,7 +1068,7 @@ process kill; best-effort drops are counted, never reported as delivered.
 
 Install the CLI too: `pip install -e backend` (provides the `loop` command).
 One-command launch (PostgreSQL + backend + dashboard): `.\start.ps1` (Windows) or `./start.sh`.
-Run the test suite: `pytest backend/tests sdk/tests -q` (68 tests) and `cd sdk-ts && npm test` (8 tests).
+Run the test suite: `pytest backend/tests sdk/tests -q` (81 tests) and `cd sdk-ts && npm test` (11 tests).
 Real-PostgreSQL run (no Docker): `pip install pgserver && python scripts/run_postgres_tests.py`
 Browser E2E (Playwright click-through): `python scripts/e2e_browser.py`
 Backup/restore: `loop backup create --file backup.json` / `loop backup restore --file backup.json`
@@ -1212,9 +1215,9 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **68 passed** (SQLite;
-  incl. storage-security, hardening, spool/kill-recovery suites).
-- `python scripts/run_postgres_tests.py` → **68 passed** on real PostgreSQL
+- `python -m pytest backend/tests sdk/tests -q` → **81 passed** (SQLite;
+  incl. storage-security, SSRF, OIDC-multi-instance, spool/kill suites).
+- `python scripts/run_postgres_tests.py` → **81 passed** on real PostgreSQL
   16.2 (pgserver cluster, no Docker).
 - Dependency audits: frontend (Next 16.5.1/React 19.3.1) 0 vulnerabilities,
   sdk-ts 0, pip-audit clean on backend requirements.
@@ -1230,7 +1233,7 @@ key in browser localStorage (documented tradeoff).
   load test 200 concurrent executions 24.2/s local, dedupe storm exact,
   0 errors; backup/restore drill exact (213 executions, 1,393 events);
   owner key rotated (old key 401). Release tagged `v1.0.0`.
-- `npm test` in `sdk-ts/` → **8 passed** (node:test, TypeScript SDK parity:
+- `npm test` in `sdk-ts/` → **11 passed** (node:test, TypeScript SDK parity:
   stable IDs, strict retention, drop counters).
 - Live verification after final restart: register 201 / wrong-password 401 /
   login 200, webhook configure+test, security headers present, all 8 frontend
@@ -1290,7 +1293,7 @@ hidden — route indeterminate results to human review in your workflow.
 | Accounts: register/login (PBKDF2, rate-limited), dashboard sign-in UI | VERIFIED |
 | Signed webhooks on gate completion (HMAC, Slack-compatible) | VERIFIED |
 | Anthropic Messages adapter (contract-tested) + OpenAI chat/responses styles | VERIFIED (live completion verified via OpenCode Go gateway) |
-| TypeScript SDK (sdk-ts: queue/retry/strict semantics, node:test 5/5) | VERIFIED |
+| TypeScript SDK (sdk-ts: queue/retry/strict semantics + fs spool, node:test 11/11) | VERIFIED |
 | Security headers middleware | VERIFIED |
 | Scheduled evaluations (run-due) + UI management | VERIFIED |
 | Monthly execution quotas enforced at ingestion | VERIFIED |
@@ -1300,7 +1303,8 @@ hidden — route indeterminate results to human review in your workflow.
 | Promote execution → dataset test case (API + UI button) | VERIFIED |
 | Prometheus `/metrics` (counts only) | VERIFIED |
 | Real-browser dashboard E2E (Playwright click-through) | VERIFIED — caught & fixed a real CORS bug |
-| Visual dataset editor, audit viewer, execution search, password reset | VERIFIED (tests + browser E2E 13/13) |
+| Visual dataset editor, audit viewer, execution search, password reset | VERIFIED (tests + browser E2E 16/16) |
+| SSRF pinned-IP transport + DNS-rebinding/multi-instance OIDC + TS spool | VERIFIED (adversarial suites; see FINAL_RELEASE_REPORT v1.5.0 closure) |
 | Payload offload (local FS) transparency | VERIFIED (S3 backend implemented, untested without bucket/boto3) |
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |
@@ -1437,7 +1441,8 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 | `python scripts/run_postgres_tests.py` | **81 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
 | `python scripts/check_versions.py` | OK — all packages at 1.5.0 from single source |
 | `bandit -r backend/app` | 0 medium/high (2 low) |
-| SDK reliability | Python 16 tests (stable IDs, strict retention, spool kill/corruption recovery); TS 8 tests (parity) |
+| SDK reliability | Python 16 tests (stable IDs, strict retention, spool kill/corruption recovery); TS 11 tests (parity incl. spool kill/recovery) |
+| SSRF/OIDC closure | Pinned-IP transport + DB-backed OIDC state adversarial suites pass (test_ssrf, test_oidc_multi) |
 | Storage security | traversal/forgery/cross-tenant/symlink regressions pass; reserved refs quarantined |
 | Dependency audits | frontend npm audit **0 vulnerabilities** (Next 16.5/React 19), sdk-ts 0, pip-audit clean |
 | GitHub Actions CI | test + frontend/audit + Docker builds + browser-E2E jobs (`.github/workflows/ci.yml`); Dependabot weekly |
@@ -1622,13 +1627,15 @@ fail-closed (503) if the store is unavailable. Never process memory.
 # TESTING
 
 Run: `pytest backend/tests sdk/tests -q` (SQLite-backed, deterministic,
-no network, no API keys) — **68 passed**. PostgreSQL: `python
-scripts/run_postgres_tests.py` (pgserver, no Docker) — **68 passed**.
-TypeScript SDK: `npm test` in `sdk-ts/` — **8 passed**. Browser:
+no network, no API keys) — **81 passed**. PostgreSQL: `python
+scripts/run_postgres_tests.py` (pgserver, no Docker) — **81 passed**.
+TypeScript SDK: `npm test` in `sdk-ts/` — **11 passed**. Browser:
 `python scripts/e2e_browser.py` — **16/16** incl. accessibility checks.
 Hardening suites: `test_storage_security.py` (traversal/forgery/symlink/
 orphans), `test_hardening.py` (gates/SSRF/idempotency/replay integrity),
-SDK spool crash-kill + corruption tests. See FINAL_RELEASE_REPORT.md.
+`test_ssrf.py` (connection-boundary adversarial), `test_oidc_multi.py`
+(cross-instance state, PKCE, fail-closed), SDK spool crash-kill +
+corruption tests (Python and TypeScript). See FINAL_RELEASE_REPORT.md.
 
 Coverage of spec §15: unit (evaluators, redaction, ordering, comparison,
 gates), API integration (ingestion idempotency, tenant isolation, authz,
