@@ -28,20 +28,38 @@ class FakeProvider:
 
 
 class OpenAICompatibleProvider:
-    def __init__(self, base_url: str, api_key: str, model: str, *, transport: httpx.BaseTransport | None = None, timeout: float = 30.0):
+    """OpenAI-compatible provider. api_style="chat" uses /chat/completions;
+    api_style="responses" uses /responses (newer OpenAI/Bearer endpoints such
+    as OpenCode Console inference). Both normalize to the same return dict:
+    {"model", "content", "tool_calls":[{"id","name","arguments"}], "usage"}.
+    """
+
+    def __init__(self, base_url: str, api_key: str, model: str, *, transport: httpx.BaseTransport | None = None,
+                 timeout: float = 30.0, api_style: str = "chat", extra_headers: dict | None = None):
+        if api_style not in ("chat", "responses"):
+            raise ValueError("api_style must be 'chat' or 'responses'")
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
         self._transport = transport
         self.timeout = timeout
+        self.api_style = api_style
+        # e.g. OpenCode Go requires an x-opencode-session header for routing.
+        self.extra_headers = dict(extra_headers or {})
+
+    def _headers(self) -> dict:
+        h = {"Authorization": f"Bearer {self.api_key}"}
+        h.update(self.extra_headers)
+        return h
 
     def complete(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+        if self.api_style == "responses":
+            return self._complete_responses(messages, tools)
         body: dict[str, Any] = {"model": self.model, "messages": messages}
         if tools:
             body["tools"] = tools
         with httpx.Client(timeout=self.timeout, transport=self._transport) as c:
-            r = c.post(f"{self.base_url}/chat/completions", json=body,
-                       headers={"Authorization": f"Bearer {self.api_key}"})
+            r = c.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers())
             r.raise_for_status()
             data = r.json()
         choice = (data.get("choices") or [{}])[0]
@@ -57,3 +75,43 @@ class OpenAICompatibleProvider:
             tool_calls.append({"id": tc.get("id"), "name": fn.get("name"), "arguments": args})
         return {"model": data.get("model", self.model), "content": msg.get("content"),
                 "tool_calls": tool_calls, "usage": data.get("usage") or {}}
+
+    def _complete_responses(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+        import json as _json
+        inp = []
+        for m in messages:
+            if m.get("role") == "tool":
+                inp.append({"type": "function_call_output", "call_id": m.get("tool_call_id", "call_1"),
+                            "output": m.get("content") or ""})
+            else:
+                inp.append({"role": m.get("role", "user"), "content": m.get("content") or ""})
+        body: dict[str, Any] = {"model": self.model, "input": inp}
+        if tools:
+            conv = []
+            for t in tools:
+                fn = t.get("function") or t
+                conv.append({"type": "function", "name": fn.get("name"),
+                             "description": fn.get("description", ""),
+                             "parameters": fn.get("parameters") or {"type": "object", "properties": {}}})
+            body["tools"] = conv
+        with httpx.Client(timeout=self.timeout, transport=self._transport) as c:
+            r = c.post(f"{self.base_url}/responses", json=body, headers=self._headers())
+            r.raise_for_status()
+            data = r.json()
+        content_parts, tool_calls = [], []
+        for item in data.get("output") or []:
+            if item.get("type") == "message":
+                for part in item.get("content") or []:
+                    if part.get("type") in ("output_text", "text") and part.get("text"):
+                        content_parts.append(part["text"])
+            elif item.get("type") == "function_call":
+                try:
+                    args = _json.loads(item.get("arguments") or "{}")
+                except Exception:
+                    args = {"_raw_arguments": item.get("arguments")}
+                tool_calls.append({"id": item.get("call_id") or item.get("id"), "name": item.get("name"), "arguments": args})
+        usage_in = data.get("usage") or {}
+        usage = {"prompt_tokens": usage_in.get("input_tokens"), "completion_tokens": usage_in.get("output_tokens"),
+                 "total_tokens": usage_in.get("total_tokens")}
+        return {"model": data.get("model", self.model), "content": "".join(content_parts) or data.get("output_text"),
+                "tool_calls": tool_calls, "usage": usage}

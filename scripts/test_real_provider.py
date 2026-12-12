@@ -34,7 +34,12 @@ def main() -> int:
             print(json.dumps({"ok": False, "error": f"missing/invalid {req} — copy .env.provider.example to .env.provider and fill it"}))
             return 2
     report = {"provider_base_url": env["PROVIDER_BASE_URL"], "model": env["PROVIDER_MODEL"]}
-    provider = OpenAICompatibleProvider(env["PROVIDER_BASE_URL"], env["PROVIDER_API_KEY"], env["PROVIDER_MODEL"], timeout=60)
+    import uuid as _uuid
+    extra_headers = {}
+    if env.get("PROVIDER_OPENCODE_SESSION") == "auto" or env.get("PROVIDER_BASE_URL", "").rstrip("/").endswith("zen/go/v1"):
+        extra_headers["x-opencode-session"] = env.get("SESSION_ID") or str(_uuid.uuid4())
+    provider = OpenAICompatibleProvider(env["PROVIDER_BASE_URL"], env["PROVIDER_API_KEY"], env["PROVIDER_MODEL"], timeout=60,
+                                        api_style=env.get("PROVIDER_API_STYLE", "chat"), extra_headers=extra_headers)
     client = LoopClient(env.get("LOOP_BASE_URL", "http://localhost:8000"), api_key=env["LOOP_API_KEY"],
                         project_id=env["LOOP_PROJECT_ID"], mode="strict")
 
@@ -53,7 +58,7 @@ def main() -> int:
                 tool_result = {"order_id": (tc.get("arguments") or {}).get("order_id", "A-1042"), "status": "shipped"}
                 span.record_tool_call(tc.get("name") or "get_order_status", tc.get("arguments") or {}, result=tool_result)
                 messages2 = messages + [{"role": "assistant", "content": resp.get("content") or ""},
-                                        {"role": "tool", "content": json.dumps(tool_result)}]
+                                        {"role": "tool", "tool_call_id": tc.get("id"), "content": json.dumps(tool_result)}]
                 final = provider.complete(messages2)
                 span.record_model_call(env["PROVIDER_MODEL"], {"messages": len(messages2)},
                                        {"content": final.get("content")}, usage=final.get("usage") or {})

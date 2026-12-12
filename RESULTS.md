@@ -163,8 +163,16 @@ python scripts/test_real_provider.py
 That script performs a **live** chat completion (with a real tool call if the
 model emits one), records it through the SDK in strict mode, evaluates the
 recorded output deterministically, replays it, runs a quality gate, and prints
-a JSON evidence report. I will run it and append the real results here +
-in REPORT.md once you provide the key. Never commit `.env.provider` (gitignored).
+a JSON evidence report. Never commit `.env.provider` (gitignored).
+
+**Update 2026-12-12:** an OpenCode Go key was provided and tested live.
+Authentication, Go endpoint routing, the required `x-opencode-session`
+header, and model entitlement (`zen/go/v1/models` → 200) are verified.
+Completions are currently blocked by provider-side quota only
+(`GoUsageLimitError` monthly, resets ~3d22h; free tier `FreeUsageLimitError`
+~10.5h). Full evidence and the one-step unblock (console "Use balance"):
+see **REAL_PROVIDER_E2E.md**. Harness config is already set
+(`glm-5.3-flash` via `zen/go/v1`) — one command reruns the full E2E.
 
 ## 10. Production-readiness checklist
 
@@ -177,7 +185,7 @@ in REPORT.md once you provide the key. Never commit `.env.provider` (gitignored)
 - [x] Backup/restore tested; retention + project deletion tested
 - [x] Health/readiness endpoints; structured logs; OpenAPI docs
 - [x] CI workflow (`.github/workflows/ci.yml`) runs the full suite + E2E gate test
-- [ ] Live commercial-provider verification (pending your API key — §9)
+- [ ] Live commercial-provider completion (key tested — auth/routing verified; blocked by provider quota, see REAL_PROVIDER_E2E.md §9)
 - [ ] TLS termination (deploy behind your reverse proxy; see OPERATIONS.md)
 - [ ] S3 offload exercised (needs bucket + boto3; local offload verified)
 

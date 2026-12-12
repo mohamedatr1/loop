@@ -126,4 +126,4 @@ hidden — route indeterminate results to human review in your workflow.
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |
 | Docker deployment executed | NOT VERIFIED (not required; no-Docker verification completed instead) |
-| Real provider network calls | BLOCKED (no credentials in environment) |
+| Real provider network calls | PARTIALLY VERIFIED — OpenCode Go key tested live 2026-12-12: auth + Go endpoint routing + session header verified (models list 200); completions blocked by provider quota (Go monthly limit resets ~3d22h; free tier ~10.5h). Evidence + unblock steps: REAL_PROVIDER_E2E.md |

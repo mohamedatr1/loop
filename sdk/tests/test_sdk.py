@@ -103,3 +103,37 @@ def test_openai_compatible_contract():
     assert out["tool_calls"][0]["name"] == "search"
     assert out["tool_calls"][0]["arguments"] == {"q": "hi"}
     assert out["usage"]["total_tokens"] == 7
+
+
+def test_extra_headers_sent():
+    seen = {}
+    def handler(request: httpx.Request):
+        seen.update(dict(request.headers))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {}})
+    prov = OpenAICompatibleProvider("http://localhost/v1", "k", "m", transport=httpx.MockTransport(handler),
+                                    extra_headers={"x-opencode-session": "sess-123"})
+    prov.complete([{"role": "user", "content": "hi"}])
+    assert seen.get("x-opencode-session") == "sess-123"
+    assert seen.get("authorization") == "Bearer k"
+
+
+def test_openai_responses_contract():
+    def handler(request: httpx.Request):
+        assert request.url.path.endswith("/responses")
+        body = json.loads(request.content)
+        assert body["model"] == "muse-ember-1.1-free"
+        assert body["tools"][0]["name"] == "search"  # converted from chat-style tool def
+        return httpx.Response(200, json={
+            "model": "muse-ember-1.1-free",
+            "output": [
+                {"type": "function_call", "call_id": "call_9", "name": "search", "arguments": "{\"q\": \"orders\"}"},
+                {"type": "message", "content": [{"type": "output_text", "text": "checking…"}]},
+            ],
+            "usage": {"input_tokens": 11, "output_tokens": 6, "total_tokens": 17}})
+    prov = OpenAICompatibleProvider("http://localhost/v1", "test-key", "muse-ember-1.1-free",
+                                    transport=httpx.MockTransport(handler), api_style="responses")
+    out = prov.complete([{"role": "user", "content": "search orders"}],
+                        tools=[{"type": "function", "function": {"name": "search", "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}}}])
+    assert out["content"] == "checking…"
+    assert out["tool_calls"][0] == {"id": "call_9", "name": "search", "arguments": {"q": "orders"}}
+    assert out["usage"] == {"prompt_tokens": 11, "completion_tokens": 6, "total_tokens": 17}
