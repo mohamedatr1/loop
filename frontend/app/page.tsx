@@ -33,7 +33,21 @@ export default function Overview() {
       } catch { setOrgProjects([]); }
     }
   }
-  useEffect(() => { setKey(getKey()); setProj(getProject()); load(); }, []);
+  useEffect(() => {
+    // One-click connect link: /?loop_key=lp_...&loop_project=<uuid>
+    try {
+      const q = new URLSearchParams(window.location.search);
+      const lk = q.get("loop_key"), lp = q.get("loop_project");
+      if (lk && lp) {
+        setCreds(lk, lp);
+        setKey(lk); setProj(lp);
+        window.history.replaceState({}, "", window.location.pathname);
+      } else {
+        setKey(getKey()); setProj(getProject());
+      }
+    } catch { setKey(getKey()); setProj(getProject()); }
+    load();
+  }, []);
 
   const finished = execs.filter((e) => e.status === "finished").length;
   const errors = execs.filter((e) => e.status === "error").length;
