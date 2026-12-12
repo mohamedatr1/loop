@@ -61,7 +61,45 @@ export function EvaluationsSection() {
             <td>{(r.evaluators || []).map((e: any) => e.type).join(", ")}</td>
           </tr>))}</tbody></table></div>
       )}
-      {sel && <div className="card"><strong>Run {sel.id.slice(0, 8)}</strong><pre>{JSON.stringify(sel.metrics, null, 2)}</pre></div>}
+      {sel && <div className="card"><strong>Run {sel.id.slice(0, 8)}</strong><pre>{JSON.stringify(sel.metrics, null, 2)}</pre><ReviewList runId={sel.id} /></div>}
+    </div>
+  );
+}
+
+function ReviewList({ runId }: { runId: string }) {
+  const [results, setResults] = useState<any[]>([]);
+  const [msg, setMsg] = useState("");
+  async function load() {
+    const p = getProject();
+    try { setResults((await api(`/v1/projects/${p}/evaluations/${runId}`)).results || []); } catch { /* run list already shows metrics */ }
+  }
+  useEffect(() => { load(); }, []);
+  async function review(rid: string, verdict: string) {
+    const p = getProject();
+    try {
+      await api(`/v1/projects/${p}/evaluations/${runId}/results/${rid}/review`, {
+        method: "POST", body: JSON.stringify({ verdict, note: "Reviewed in Loop UI" }),
+      });
+      setMsg(`Result ${rid.slice(0, 8)} marked ${verdict} by human reviewer.`);
+      load();
+    } catch (e: any) { setMsg(`Review failed: ${e.message}`); }
+  }
+  if (!results.length) return null;
+  return (
+    <div style={{ marginTop: 12 }}>
+      <strong>Results — human review</strong>
+      <p className="muted">Original evaluator verdicts are preserved; reviews are recorded separately (essential for indeterminate judge results).</p>
+      {msg && <p className="muted">{msg}</p>}
+      <table><thead><tr><th>Evaluator</th><th>Automated</th><th>Human review</th><th></th></tr></thead>
+      <tbody>{results.map((r) => (
+        <tr key={r.id}><td>{r.evaluator_type}</td>
+        <td>{r.passed === null ? <span className="badge">indeterminate</span> : r.passed ? <span className="badge ok">pass</span> : <span className="badge bad">fail</span>}</td>
+        <td>{r.details?.human_review ? `${r.details.human_review.verdict}` : "—"}</td>
+        <td><span className="row">
+          <button className="ghost" onClick={() => review(r.id, "pass")}>Pass</button>
+          <button className="ghost" onClick={() => review(r.id, "fail")}>Fail</button>
+          <button className="ghost" onClick={() => review(r.id, "uncertain")}>Uncertain</button>
+        </span></td></tr>))}</tbody></table>
     </div>
   );
 }
@@ -146,6 +184,19 @@ export function SettingsSection() {
       setMinted(r.api_key); load();
     } catch (e: any) { setErr(String(e.message || e)); }
   }
+  async function deleteProject() {
+    const p = getProject();
+    if (!confirm("Permanently delete this project and ALL its executions, datasets and keys? This cannot be undone.")) return;
+    try {
+      const r = await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}`, {
+        method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` },
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d?.error?.message || `HTTP ${r.status}`);
+      setErr(""); setProj(null); setKeys([]);
+      alert("Project deleted.");
+    } catch (e: any) { setErr(String(e.message || e)); }
+  }
   async function revoke(id: string) {
     const p = getProject();
     try { await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/api-keys/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` } }); load(); }
@@ -165,7 +216,12 @@ export function SettingsSection() {
       </div>
       {minted && <div className="card"><strong>New key (copy now — shown once):</strong><pre>{minted}</pre></div>}
       <div className="card">
-        {keys.length === 0 ? <p className="muted">No keys listed (requires owner/admin key).</p> : (
+        <div className="card" style={{ borderColor: "#54302a" }}>
+        <strong>Danger zone</strong>
+        <p className="muted">Deleting a project permanently removes its executions, events, datasets, evaluations, replays and keys. Requires the project owner key.</p>
+        <button className="danger" onClick={deleteProject}>Delete project</button>
+      </div>
+      {keys.length === 0 ? <p className="muted">No keys listed (requires owner/admin key).</p> : (
           <table><thead><tr><th>Name</th><th>Prefix</th><th>Role</th><th>Status</th><th></th></tr></thead>
           <tbody>{keys.map((k) => <tr key={k.id}><td>{k.name}</td><td className="muted">{k.prefix}…</td><td>{k.role}</td><td>{k.revoked ? <span className="badge bad">revoked</span> : <span className="badge ok">active</span>}</td><td>{!k.revoked && <button className="danger" onClick={() => revoke(k.id)}>Revoke</button>}</td></tr>)}</tbody></table>
         )}

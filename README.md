@@ -36,7 +36,10 @@ with c.execution("support-flow", model="gpt-4o-mini") as ex:
 c.flush()
 ```
 
+Install the CLI too: `pip install -e backend` (provides the `loop` command).
 Run the test suite: `pytest backend/tests sdk/tests -q`
+Real-PostgreSQL run (no Docker): `pip install pgserver && python scripts/run_postgres_tests.py`
+Backup/restore: `loop backup create --file backup.json` / `loop backup restore --file backup.json`
 Frontend: `cd frontend; npm install; npm run dev` (set `NEXT_PUBLIC_API_BASE`).
 
 Docker (production-shaped): `docker compose up --build` — see OPERATIONS.md.

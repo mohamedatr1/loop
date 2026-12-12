@@ -2,7 +2,12 @@ import os, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "sdk"))
 _tmp = tempfile.mkdtemp(prefix="loop-test-")
-os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
+# Respect an externally provided DATABASE_URL (e.g. real PostgreSQL run);
+# otherwise fall back to a throwaway SQLite file.
+if os.environ.get("LOOP_TEST_DATABASE_URL"):
+    os.environ["DATABASE_URL"] = os.environ["LOOP_TEST_DATABASE_URL"]
+elif not os.environ.get("DATABASE_URL"):
+    os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["LOOP_BOOTSTRAP_TOKEN"] = ""
 os.environ["LOOP_SECRET_KEY"] = "test-secret"
 

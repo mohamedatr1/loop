@@ -9,3 +9,6 @@ node_modules/
 .pytest_cache/
 dist/
 build/
+loop-data/
+.dev-creds.txt
+pg_uri.txt

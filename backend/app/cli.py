@@ -51,8 +51,26 @@ def main(argv=None) -> int:
     st = sub.add_parser("retention"); st_sub = st.add_subparsers(dest="sub", required=True)
     rt = st_sub.add_parser("run"); rt.add_argument("--dry-run", action="store_true")
 
+    sb = sub.add_parser("backup", help="logical backup/restore (uses DATABASE_URL directly, no server needed)")
+    sb_sub = sb.add_subparsers(dest="sub", required=True)
+    bc = sb_sub.add_parser("create"); bc.add_argument("--file", required=True)
+    br = sb_sub.add_parser("restore"); br.add_argument("--file", required=True)
+
     args = p.parse_args(argv)
     proj = args.project
+    if args.cmd == "backup":
+        try:
+            import json as _json
+            from .db import make_engine
+            from .backup import backup_to_file, restore_all
+            engine = make_engine()
+            if args.sub == "create":
+                return _emit(args, backup_to_file(engine, args.file), 0)
+            data = _json.load(open(args.file))
+            return _emit(args, {"restored": restore_all(engine, data)}, 0)
+        except Exception as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     try:
         if args.cmd == "doctor":
             with _client(args) as c:

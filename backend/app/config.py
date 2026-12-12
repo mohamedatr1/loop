@@ -1,19 +1,27 @@
 from __future__ import annotations
-import os
 from functools import lru_cache
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
-    database_url: str = "sqlite:///./loop.db"
-    bootstrap_token: str = ""
-    secret_key: str = "dev-only-change-me"
-    cors_origins: str = "http://localhost:3000"
-    max_payload_bytes: int = 1_048_576
-    max_batch_events: int = 500
-    rate_limit_per_minute: int = 600
+def _f(default, *names):
+    return Field(default=default, validation_alias=AliasChoices(*names))
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+class Settings(BaseSettings):
+    database_url: str = _f("sqlite:///./loop.db", "DATABASE_URL")
+    bootstrap_token: str = _f("", "LOOP_BOOTSTRAP_TOKEN", "BOOTSTRAP_TOKEN")
+    secret_key: str = _f("dev-only-change-me", "LOOP_SECRET_KEY", "SECRET_KEY")
+    cors_origins: str = _f("http://localhost:3000", "LOOP_CORS_ORIGINS", "CORS_ORIGINS")
+    max_payload_bytes: int = _f(1_048_576, "LOOP_MAX_PAYLOAD_BYTES", "MAX_PAYLOAD_BYTES")
+    max_batch_events: int = _f(500, "LOOP_MAX_BATCH_EVENTS", "MAX_BATCH_EVENTS")
+    rate_limit_per_minute: int = _f(600, "LOOP_RATE_LIMIT_PER_MINUTE", "RATE_LIMIT_PER_MINUTE")
+    rate_limit_backend: str = _f("db", "LOOP_RATE_LIMIT_BACKEND", "RATE_LIMIT_BACKEND")  # db (shared) | memory
+    storage_dir: str = _f("./loop-data", "LOOP_STORAGE_DIR", "STORAGE_DIR")
+    offload_threshold_bytes: int = _f(65536, "LOOP_OFFLOAD_THRESHOLD_BYTES", "OFFLOAD_THRESHOLD_BYTES")  # 0 disables
+    s3_bucket: str = _f("", "LOOP_S3_BUCKET", "S3_BUCKET")
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
 
 @lru_cache

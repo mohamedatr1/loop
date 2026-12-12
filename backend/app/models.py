@@ -228,6 +228,13 @@ class Comparison(Base):
     created_at = Column(DateTime(timezone=True), default=now)
 
 
+class RateHit(Base):
+    __tablename__ = "rate_hits"
+    id = Column(String, primary_key=True, default=uid)
+    credential_id = Column(String, nullable=False, index=True)
+    ts = Column(DateTime(timezone=True), nullable=False, default=now, index=True)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     id = Column(String, primary_key=True, default=uid)

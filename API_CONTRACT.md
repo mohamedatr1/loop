@@ -21,6 +21,9 @@ Auth: `Authorization: Bearer lp_...` (or X-API-Key). Errors:
 - GET /projects/{id}/replays ; GET .../replays/{rid}
 - POST /projects/{id}/compare {baseline_execution_id, candidate_execution_id}
 - POST /projects/{id}/gates/run {config:{min_pass_rate?, max_regression_rate?, max_error_rate?, max_latency_ms?, max_cost_usd?, required_evaluators?}, baseline_run_id?, candidate_run_id}
+- POST /projects/{id}/datasets/{did}/import {cases, provenance} -> new version (export/import roundtrip)
+- POST /projects/{id}/evaluations/{rid}/results/{resid}/review {verdict: pass|fail|uncertain, note} (human review; original verdict preserved)
+- DELETE /projects/{id} (owner key) -> cascaded deletion with counts
 - POST /projects/{id}/retention/run {dry_run}
 - GET /projects/{id}/audit
 

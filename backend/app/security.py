@@ -20,13 +20,26 @@ def mint_key() -> tuple[str, str, str]:
     return raw, hash_key(raw), raw[:11]
 
 
-def check_rate(key_id: str, limit_per_min: int) -> None:
-    now = time.time()
+def check_rate(key_id: str, limit_per_min: int, db=None, backend: str = "memory") -> None:
+    if backend == "db" and db is not None:
+        from datetime import timedelta
+        from . import models as _m
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=120)
+        db.query(_m.RateHit).filter(_m.RateHit.ts < cutoff).delete(synchronize_session=False)
+        window_start = datetime.now(timezone.utc) - timedelta(seconds=60)
+        count = db.query(_m.RateHit).filter(_m.RateHit.credential_id == key_id, _m.RateHit.ts >= window_start).count()
+        if count >= limit_per_min:
+            db.commit()
+            raise HTTPException(429, detail={"error": {"code": "rate_limited", "message": "rate limit exceeded"}})
+        db.add(_m.RateHit(credential_id=key_id))
+        db.commit()
+        return
+    now_t = time.time()
     b = _buckets[key_id]
-    b[:] = [t for t in b if now - t < 60]
+    b[:] = [t for t in b if now_t - t < 60]
     if len(b) >= limit_per_min:
         raise HTTPException(429, detail={"error": {"code": "rate_limited", "message": "rate limit exceeded"}})
-    b.append(now)
+    b.append(now_t)
 
 
 def get_credential(request: Request, authorization: str | None = Header(None), x_api_key: str | None = Header(None)) -> models.ApiCredential:
@@ -46,7 +59,8 @@ def get_credential(request: Request, authorization: str | None = Header(None), x
         raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid or revoked API key"}})
     if cred.expires_at and cred.expires_at < datetime.now(timezone.utc):
         raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key expired"}})
-    check_rate(cred.id, get_settings().rate_limit_per_minute)
+    _s = get_settings()
+    check_rate(cred.id, _s.rate_limit_per_minute, db=db, backend=_s.rate_limit_backend)
     cred.last_used_at = datetime.now(timezone.utc)
     db.commit()
     try:
