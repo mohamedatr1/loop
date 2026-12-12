@@ -126,4 +126,4 @@ hidden — route indeterminate results to human review in your workflow.
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |
 | Docker deployment executed | NOT VERIFIED (not required; no-Docker verification completed instead) |
-| Real provider network calls | PARTIALLY VERIFIED — OpenCode Go key tested live 2026-12-12: auth + Go endpoint routing + session header verified (models list 200); completions blocked by provider quota (Go monthly limit resets ~3d22h; free tier ~10.5h). Evidence + unblock steps: REAL_PROVIDER_E2E.md |
+| Real provider network calls | VERIFIED — live E2E 2026-12-12 with muse-ember-1.1-free via OpenCode Go gateway (zen/go/v1 + x-opencode-session): real completion + tool call recorded via SDK (10 events), deterministic eval 1.0, recorded replay, gate passed, LLM judge pass (score 0.9, confidence 0.75). Evidence: REAL_PROVIDER_E2E.md |

@@ -165,14 +165,14 @@ model emits one), records it through the SDK in strict mode, evaluates the
 recorded output deterministically, replays it, runs a quality gate, and prints
 a JSON evidence report. Never commit `.env.provider` (gitignored).
 
-**Update 2026-12-12:** an OpenCode Go key was provided and tested live.
-Authentication, Go endpoint routing, the required `x-opencode-session`
-header, and model entitlement (`zen/go/v1/models` → 200) are verified.
-Completions are currently blocked by provider-side quota only
-(`GoUsageLimitError` monthly, resets ~3d22h; free tier `FreeUsageLimitError`
-~10.5h). Full evidence and the one-step unblock (console "Use balance"):
-see **REAL_PROVIDER_E2E.md**. Harness config is already set
-(`glm-5.3-flash` via `zen/go/v1`) — one command reruns the full E2E.
+**Update 2026-12-12 — LIVE E2E PASSED:** with the provided OpenCode Go key,
+`muse-ember-1.1-free` via `https://opencode.ai/zen/go/v1` chat completions
+(+ `x-opencode-session` header, now built into the SDK provider and harness):
+real completion with a live `get_order_status` tool call → strict SDK recording
+(10 events) → deterministic evaluation 1.0 (2/2) → recorded replay (10 events)
+→ quality gate passed → LLM judge pass (score 0.9, confidence 0.75, full
+provenance). Evidence: **REAL_PROVIDER_E2E.md**. Rerun anytime:
+`python scripts\test_real_provider.py` and `python scripts\test_real_judge.py`.
 
 ## 10. Production-readiness checklist
 
@@ -185,7 +185,7 @@ see **REAL_PROVIDER_E2E.md**. Harness config is already set
 - [x] Backup/restore tested; retention + project deletion tested
 - [x] Health/readiness endpoints; structured logs; OpenAPI docs
 - [x] CI workflow (`.github/workflows/ci.yml`) runs the full suite + E2E gate test
-- [ ] Live commercial-provider completion (key tested — auth/routing verified; blocked by provider quota, see REAL_PROVIDER_E2E.md §9)
+- [x] Live commercial-provider E2E (muse-ember-1.1-free via OpenCode Go: completion + tool call + recording + eval + replay + gate + judge — see REAL_PROVIDER_E2E.md)
 - [ ] TLS termination (deploy behind your reverse proxy; see OPERATIONS.md)
 - [ ] S3 offload exercised (needs bucket + boto3; local offload verified)
 

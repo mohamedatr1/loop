@@ -56,10 +56,11 @@ def run_judge(cfg: dict, execution: dict, events: list, expected: dict, transpor
     body = {"model": model, "temperature": 0, "messages": [
         {"role": "system", "content": cfg.get("prompt") or DEFAULT_PROMPT},
         {"role": "user", "content": user_content}]}
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    headers.update(cfg.get("extra_headers") or {})  # e.g. OpenCode Go x-opencode-session
     try:
         with httpx.Client(timeout=float(cfg.get("timeout", 30)), transport=transport) as c:
-            r = c.post(base_url.rstrip("/") + "/chat/completions", json=body,
-                       headers={"Authorization": f"Bearer {api_key}"} if api_key else {})
+            r = c.post(base_url.rstrip("/") + "/chat/completions", json=body, headers=headers)
             r.raise_for_status()
             data = r.json()
     except Exception as e:  # judge error != agent error
