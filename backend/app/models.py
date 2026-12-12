@@ -27,6 +27,7 @@ class User(Base):
     org_id = Column(String, ForeignKey("organizations.id"), nullable=False)
     email = Column(String, nullable=False, default="owner@localhost", index=True)
     password_hash = Column(String, nullable=True)  # pbkdf2-sha256, set when account registers with a password
+    oidc_sub = Column(String, nullable=True, index=True)  # IdP subject for SSO users
     created_at = Column(DateTime(timezone=True), default=now)
 
 
@@ -40,6 +41,7 @@ class Project(Base):
     webhook_url = Column(String, nullable=True)
     webhook_secret = Column(String, nullable=True)
     webhook_events = Column(JSON, nullable=False, default=list)  # e.g. ["gate.completed"]
+    monthly_quota = Column(Integer, nullable=True)  # max new executions/month; null = unlimited
     created_at = Column(DateTime(timezone=True), default=now)
 
 
@@ -230,6 +232,21 @@ class Comparison(Base):
     candidate_execution_id = Column(String, nullable=False)
     diff = Column(JSON, nullable=False, default=dict)
     created_at = Column(DateTime(timezone=True), default=now)
+
+
+class EvaluationSchedule(Base):
+    __tablename__ = "evaluation_schedules"
+    id = Column(String, primary_key=True, default=uid)
+    project_id = Column(String, ForeignKey("projects.id"), nullable=False, index=True)
+    name = Column(String, nullable=False)
+    dataset_version_id = Column(String, ForeignKey("dataset_versions.id"), nullable=True)
+    execution_ids = Column(JSON, nullable=False, default=list)
+    evaluators = Column(JSON, nullable=False, default=list)
+    enabled = Column(Boolean, nullable=False, default=True)
+    last_run_id = Column(String, nullable=True)
+    last_run_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("project_id", "name"),)
 
 
 class RateHit(Base):

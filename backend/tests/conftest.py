@@ -10,6 +10,7 @@ elif not os.environ.get("DATABASE_URL"):
     os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["LOOP_BOOTSTRAP_TOKEN"] = ""
 os.environ["LOOP_SECRET_KEY"] = "test-secret"
+os.environ["LOOP_ALLOW_REGISTRATION"] = "false"  # isolate from any local .env
 
 import pytest
 from fastapi.testclient import TestClient

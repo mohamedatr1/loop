@@ -25,3 +25,8 @@ Accounts: registration is off unless LOOP_ALLOW_REGISTRATION=true.
 Webhooks: PUT /v1/projects/{id}/webhook {url, secret, events:["gate.completed"]}
 — deliveries are HMAC-SHA256 signed (X-Loop-Signature) and Slack-compatible.
 Scheduled backup: scripts/backup.sh (cron) or scripts/backup.ps1 (Task Scheduler).
+Scheduled evaluations: POST /v1/projects/{id}/schedules/run-due from cron, e.g.
+  curl -X POST -H "Authorization: Bearer $KEY" https://YOUR_DOMAIN/api/v1/projects/$PID/schedules/run-due
+SSO (optional): set LOOP_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET/REDIRECT_URI;
+users sign in via GET /v1/auth/oidc/authorize-url → POST /v1/auth/oidc/callback.
+Pre-flight: python scripts/production_check.py (must show 0 FAIL).

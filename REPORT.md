@@ -67,9 +67,15 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **41 passed** (SQLite).
-- `python scripts/run_postgres_tests.py` → **41 passed** on real PostgreSQL
+- `python -m pytest backend/tests sdk/tests -q` → **46 passed** (SQLite).
+- `python scripts/run_postgres_tests.py` → **46 passed** on real PostgreSQL
   16.2 (pgserver cluster, no Docker).
+- `python scripts/production_check.py` → **0 FAIL** against the live local
+  production-style `.env` (generated secret, registration posture explicit).
+- Real-data seeding (`scripts/seed_real_data.py`): 4 fresh live
+  muse-ember-1.1-free executions recorded on the dashboard; dataset/eval/
+  judge/replay/compare/gates exercised on real outputs (honest partial
+  scores — no fabrication).
 - `npm test` in `sdk-ts/` → **5 passed** (node:test, TypeScript SDK).
 - Live verification after final restart: register 201 / wrong-password 401 /
   login 200, webhook configure+test, security headers present, all 8 frontend
@@ -131,6 +137,11 @@ hidden — route indeterminate results to human review in your workflow.
 | Anthropic Messages adapter (contract-tested) + OpenAI chat/responses styles | VERIFIED (live completion verified via OpenCode Go gateway) |
 | TypeScript SDK (sdk-ts: queue/retry/strict semantics, node:test 5/5) | VERIFIED |
 | Security headers middleware | VERIFIED |
+| Scheduled evaluations (run-due) + UI management | VERIFIED |
+| Monthly execution quotas enforced at ingestion | VERIFIED |
+| Multi-project login keys + organization project list/switcher | VERIFIED |
+| OIDC SSO authorize/callback (stub-IdP contract tests; live IdP = your config) | VERIFIED (contract) |
+| evaluation.completed signed webhooks | VERIFIED |
 | Payload offload (local FS) transparency | VERIFIED (S3 backend implemented, untested without bucket/boto3) |
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |

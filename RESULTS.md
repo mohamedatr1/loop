@@ -41,8 +41,15 @@ generic observability dashboard.
   rate-limited, off unless `LOOP_ALLOW_REGISTRATION=true`) with sign-in UI
   in the dashboard; login mints a normal 30-day project key.
 - **Webhooks:** per-project signed notifications (HMAC-SHA256
-  `X-Loop-Signature`, Slack-compatible payloads) on gate completion, with
-  test-ping endpoint; failures never affect gate outcomes.
+  `X-Loop-Signature`, Slack-compatible payloads) on gate completion and
+  evaluation completion, with test-ping endpoint; failures never affect outcomes.
+- **Scheduled evaluations:** named schedules (dataset version + executions +
+  evaluators) with `POST .../schedules/run-due` for cron/CI, managed in the UI.
+- **Usage quotas:** per-project monthly execution quota enforced at ingestion (429).
+- **Multi-project accounts:** login returns a key per membership; organization
+  project list + dashboard project switcher.
+- **OIDC SSO:** authorize-url + callback (code exchange + userinfo), state
+  protection, auto-provisioning; contract-tested with stub IdP transports.
 - **Security headers:** nosniff, frame denial, referrer policy, restrictive CSP on every response.
 - **Ingestion:** batched, idempotent (`client_event_id` unique per project),
   per-execution `sequence_no` ordering (DB unique constraint), quarantine for
@@ -113,8 +120,10 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 
 | Command | Result |
 |---|---|
-| `python -m pytest backend/tests sdk/tests -q` | **41 passed** (SQLite) |
-| `python scripts/run_postgres_tests.py` | **41 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
+| `python -m pytest backend/tests sdk/tests -q` | **46 passed** (SQLite) |
+| `python scripts/run_postgres_tests.py` | **46 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
+| `python scripts/seed_real_data.py` | 4 fresh live muse-ember executions on dashboard (incl. honest partial refund handling: eval 0.667, judge 0.85 pass, gate correctly fails the regressed run) |
+| `python scripts/production_check.py` | **0 FAIL** (1 WARN: bootstrap token — already initialized) |
 | `npm test` in `sdk-ts/` | **5 passed** (TypeScript SDK: delivery, strict/best-effort, queue bounds) |
 | Live dashboard check | Register 201 · login 200/401 · webhook signed · security headers · all routes 200 |
 | `npm run build` (frontend) | Success — 11 routes |

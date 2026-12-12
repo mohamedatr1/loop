@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     offload_threshold_bytes: int = _f(65536, "LOOP_OFFLOAD_THRESHOLD_BYTES", "OFFLOAD_THRESHOLD_BYTES")  # 0 disables
     s3_bucket: str = _f("", "LOOP_S3_BUCKET", "S3_BUCKET")
     allow_registration: bool = _f(False, "LOOP_ALLOW_REGISTRATION", "ALLOW_REGISTRATION")
+    oidc_issuer: str = _f("", "LOOP_OIDC_ISSUER", "OIDC_ISSUER")
+    oidc_client_id: str = _f("", "LOOP_OIDC_CLIENT_ID", "OIDC_CLIENT_ID")
+    oidc_client_secret: str = _f("", "LOOP_OIDC_CLIENT_SECRET", "OIDC_CLIENT_SECRET")
+    oidc_redirect_uri: str = _f("", "LOOP_OIDC_REDIRECT_URI", "OIDC_REDIRECT_URI")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 

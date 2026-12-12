@@ -14,6 +14,7 @@ export default function Overview() {
   const [password, setPassword] = useState("");
   const [orgName, setOrgName] = useState("");
   const [projName, setProjName] = useState("");
+  const [orgProjects, setOrgProjects] = useState<any[]>([]);
 
   async function load() {
     try {
@@ -25,6 +26,11 @@ export default function Overview() {
         const d = await api(`/v1/projects/${getProject()}/executions?limit=20`);
         setExecs(d.executions || []);
       } catch (e: any) { setErr(String(e.message || e)); }
+      try {
+        const me = await api(`/v1/projects/${getProject()}`);
+        const org = await api(`/v1/organizations/${me.org_id}/projects`);
+        setOrgProjects(org.projects || []);
+      } catch { setOrgProjects([]); }
     }
   }
   useEffect(() => { setKey(getKey()); setProj(getProject()); load(); }, []);
@@ -58,6 +64,22 @@ export default function Overview() {
       <section className="section">
         <div className="section-head"><div><div className="section-title">Connection</div><div className="section-desc">Connect with an API key, or sign in with your account. Credentials are stored only in this browser.</div></div></div>
         <div className="box box-pad" style={{ maxWidth: 860 }}>
+          {orgProjects.length > 1 && (
+            <div className="field" style={{ marginBottom: 16 }}>
+              <label htmlFor="proj-switch">Project (organization)</label>
+              <select id="proj-switch" value={proj} onChange={(e) => {
+                const pid = e.target.value;
+                let keys: Record<string, string> = {};
+                try { keys = JSON.parse(localStorage.getItem("loop_project_keys") || "{}"); } catch { keys = {}; }
+                setProj(pid);
+                setCreds(keys[pid] || key, pid);
+                setTimeout(load, 0);
+              }}>
+                {orgProjects.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.execution_count} executions</option>)}
+              </select>
+              <div className="help">Keys are project-scoped; switching uses the per-project key minted at sign-in.</div>
+            </div>
+          )}
           <div className="row" style={{ marginBottom: 16 }} role="tablist" aria-label="Connection method">
             <button className={`btn sm ${mode === "key" ? "" : "secondary"}`} onClick={() => setMode("key")}>API key</button>
             <button className={`btn sm ${mode === "login" ? "" : "secondary"}`} onClick={() => setMode("login")}>Sign in</button>
@@ -88,7 +110,13 @@ export default function Overview() {
             </div>
             <div className="row" style={{ marginTop: 14 }}>
               <button className="btn" onClick={async () => {
-                try { const d = await postPublic("/v1/auth/login", { email, password }); setCreds(d.api_key, d.project_id); setErr(""); load(); }
+                try {
+                  const d = await postPublic("/v1/auth/login", { email, password });
+                  if (Array.isArray(d.projects)) {
+                    localStorage.setItem("loop_project_keys", JSON.stringify(Object.fromEntries(d.projects.map((p: any) => [p.project_id, p.api_key]))));
+                  }
+                  setCreds(d.api_key, d.project_id); setErr(""); load();
+                }
                 catch (e: any) { setErr(String(e.message || e)); }
               }}>Sign in</button>
               <span className="small muted">Mints a 30-day project key for your account.</span>

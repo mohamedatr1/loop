@@ -190,6 +190,24 @@ class WebhookReq(BaseModel):
     events: list = Field(default_factory=list)
 
 
+class QuotaReq(BaseModel):
+    monthly_quota: Optional[int] = None
+
+
+class ScheduleReq(BaseModel):
+    name: str
+    dataset_version_id: Optional[str] = None
+    execution_ids: list = Field(default_factory=list)
+    evaluators: list = Field(default_factory=list)
+    enabled: bool = True
+
+
+class OidcCallbackReq(BaseModel):
+    code: str
+    redirect_uri: Optional[str] = None
+    state: Optional[str] = None
+
+
 def create_app(engine=None) -> FastAPI:
     settings = get_settings()
     if engine is None:
@@ -201,6 +219,8 @@ def create_app(engine=None) -> FastAPI:
     app.state.storage = make_storage(settings)
     app.state.judge_transport = None  # injectable in tests; None = real HTTP
     app.state.webhook_transport = None  # injectable in tests; None = real HTTP
+    app.state.oidc_transport = None  # injectable in tests; None = real HTTP
+    app.state.oidc_states: dict[str, float] = {}  # state -> expiry epoch (single-process)
 
     def db_dep():
         db = SessionLocal(bind=engine) if False else None
@@ -357,18 +377,105 @@ def create_app(engine=None) -> FastAPI:
         user = db.query(models.User).filter_by(email=req.email).first()
         if not user or not verify_password(req.password, user.password_hash):
             raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid email or password"}})
-        member = db.query(models.ProjectMember).filter_by(user_id=user.id).order_by(models.ProjectMember.id).first()
-        if not member:
+        memberships = db.query(models.ProjectMember).filter_by(user_id=user.id).order_by(models.ProjectMember.id).all()
+        if not memberships:
             raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "user has no project membership"}})
-        raw, h, prefix = mint_key()
-        cred = models.ApiCredential(project_id=member.project_id, user_id=user.id, name=f"login:{user.email}",
-                                    key_hash=h, prefix=prefix, role=member.role,
-                                    expires_at=datetime.now(timezone.utc) + timedelta(days=30))
-        db.add(cred)
-        db.add(models.AuditLog(project_id=member.project_id, actor_user_id=user.id, action="auth.login", target=user.id, details={}))
+        projects_out = []
+        for m in memberships[:20]:
+            raw, h, prefix = mint_key()
+            db.add(models.ApiCredential(project_id=m.project_id, user_id=user.id, name=f"login:{user.email}",
+                                        key_hash=h, prefix=prefix, role=m.role,
+                                        expires_at=datetime.now(timezone.utc) + timedelta(days=30)))
+            proj = db.query(models.Project).filter_by(id=m.project_id).first()
+            projects_out.append({"project_id": m.project_id, "name": proj.name if proj else m.project_id,
+                                 "api_key": raw, "role": m.role})
+        db.add(models.AuditLog(project_id=memberships[0].project_id, actor_user_id=user.id, action="auth.login", target=user.id, details={"projects": len(projects_out)}))
         db.commit()
-        return {"api_key": raw, "project_id": member.project_id, "role": member.role,
-                "user": {"id": user.id, "email": user.email}, "expires_in_days": 30}
+        first = projects_out[0]
+        return {"api_key": first["api_key"], "project_id": first["project_id"], "role": first["role"],
+                "user": {"id": user.id, "email": user.email}, "expires_in_days": 30, "projects": projects_out}
+
+    # ---------- OIDC SSO ----------
+    @app.get("/v1/auth/oidc/authorize-url")
+    def oidc_authorize(redirect_uri: Optional[str] = None):
+        if not settings.oidc_issuer or not settings.oidc_client_id:
+            raise HTTPException(503, detail={"error": {"code": "oidc_not_configured", "message": "OIDC is not configured (set LOOP_OIDC_ISSUER and LOOP_OIDC_CLIENT_ID)"}})
+        import time as _time, urllib.parse as _up
+        state = uuid.uuid4().hex
+        app.state.oidc_states[state] = _time.time() + 600
+        uri = redirect_uri or settings.oidc_redirect_uri
+        if not uri:
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "redirect_uri required"}})
+        qs = _up.urlencode({"client_id": settings.oidc_client_id, "redirect_uri": uri,
+                            "response_type": "code", "scope": "openid email profile", "state": state})
+        return {"authorize_url": f"{settings.oidc_issuer.rstrip('/')}/authorize?{qs}", "state": state}
+
+    @app.post("/v1/auth/oidc/callback")
+    def oidc_callback(req: OidcCallbackReq, db: Session = Depends(db_dep)):
+        import time as _time
+        import httpx as _httpx
+        if not settings.oidc_issuer or not settings.oidc_client_id:
+            raise HTTPException(503, detail={"error": {"code": "oidc_not_configured", "message": "OIDC is not configured"}})
+        if req.state is not None:
+            exp = app.state.oidc_states.pop(req.state, None)
+            if not exp or exp < _time.time():
+                raise HTTPException(400, detail={"error": {"code": "invalid_state", "message": "state mismatch or expired"}})
+        issuer = settings.oidc_issuer.rstrip("/")
+        transport = getattr(app.state, "oidc_transport", None)
+        try:
+            with _httpx.Client(timeout=30, transport=transport) as c:
+                tok = c.post(f"{issuer}/token", data={
+                    "grant_type": "authorization_code", "code": req.code,
+                    "redirect_uri": req.redirect_uri or settings.oidc_redirect_uri,
+                    "client_id": settings.oidc_client_id, "client_secret": settings.oidc_client_secret})
+                tok.raise_for_status()
+                access = tok.json()["access_token"]
+                ui = c.get(f"{issuer}/userinfo", headers={"Authorization": f"Bearer {access}"})
+                ui.raise_for_status()
+                info = ui.json()
+        except Exception as e:
+            raise HTTPException(502, detail={"error": {"code": "oidc_exchange_failed", "message": str(e)[:200]}})
+        sub, email = info.get("sub"), info.get("email") or f"{sub}@sso.local"
+        user = (db.query(models.User).filter_by(oidc_sub=sub).first() if sub else None) \
+            or db.query(models.User).filter_by(email=email).first()
+        if not user:
+            org = models.Organization(name=f"{email.split('@')[-1]} Organization"); db.add(org); db.flush()
+            user = models.User(org_id=org.id, email=email, oidc_sub=sub); db.add(user); db.flush()
+        elif sub and not user.oidc_sub:
+            user.oidc_sub = sub
+        memberships = db.query(models.ProjectMember).filter_by(user_id=user.id).all()
+        if not memberships:
+            proj = models.Project(org_id=user.org_id, name="sso-project"); db.add(proj); db.flush()
+            db.add(models.ProjectMember(project_id=proj.id, user_id=user.id, role="owner"))
+            db.add(models.Environment(project_id=proj.id, name="dev"))
+            db.flush()
+            memberships = db.query(models.ProjectMember).filter_by(user_id=user.id).all()
+        projects_out = []
+        for m in memberships[:20]:
+            raw, h, prefix = mint_key()
+            db.add(models.ApiCredential(project_id=m.project_id, user_id=user.id, name=f"sso:{email}",
+                                        key_hash=h, prefix=prefix, role=m.role,
+                                        expires_at=datetime.now(timezone.utc) + timedelta(days=30)))
+            proj = db.query(models.Project).filter_by(id=m.project_id).first()
+            projects_out.append({"project_id": m.project_id, "name": proj.name if proj else m.project_id,
+                                 "api_key": raw, "role": m.role})
+        db.add(models.AuditLog(project_id=memberships[0].project_id, actor_user_id=user.id, action="auth.oidc_login", target=user.id, details={"sub": sub}))
+        db.commit()
+        first = projects_out[0]
+        return {"api_key": first["api_key"], "project_id": first["project_id"], "role": first["role"],
+                "user": {"id": user.id, "email": email}, "projects": projects_out}
+
+    # ---------- organizations ----------
+    @app.get("/v1/organizations/{org_id}/projects")
+    def list_org_projects(org_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        base = db.query(models.Project).filter_by(id=cred.project_id).first()
+        if not base or base.org_id != org_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key's organization does not match"}})
+        out = []
+        for p in db.query(models.Project).filter_by(org_id=org_id).all():
+            out.append({"id": p.id, "name": p.name, "capture_policy": p.capture_policy,
+                        "execution_count": db.query(models.Execution).filter_by(project_id=p.id).count()})
+        return {"organization_id": org_id, "projects": out}
 
     # ---------- projects ----------
     @app.post("/v1/projects", status_code=201)
@@ -420,6 +527,7 @@ def create_app(engine=None) -> FastAPI:
         if dv_ids:
             _del("test_cases", db.query(models.TestCase).filter(models.TestCase.dataset_version_id.in_(dv_ids)))
             _del("dataset_versions", db.query(models.DatasetVersion).filter(models.DatasetVersion.id.in_(dv_ids)))
+        _del("evaluation_schedules", db.query(models.EvaluationSchedule).filter_by(project_id=project_id))
         _del("evaluation_runs", db.query(models.EvaluationRun).filter_by(project_id=project_id))
         _del("replay_runs", db.query(models.ReplayRun).filter_by(project_id=project_id))
         _del("comparisons", db.query(models.Comparison).filter_by(project_id=project_id))
@@ -511,6 +619,13 @@ def create_app(engine=None) -> FastAPI:
         if not external_id:
             raise HTTPException(422, detail={"error": {"code": "validation", "message": "execution.external_id required"}})
         execution = db.query(models.Execution).filter_by(project_id=project_id, external_id=str(external_id)).first()
+        if not execution and proj.monthly_quota:
+            month_start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            used = db.query(models.Execution).filter(models.Execution.project_id == project_id,
+                                                     models.Execution.created_at >= month_start).count()
+            if used >= int(proj.monthly_quota):
+                raise HTTPException(429, detail={"error": {"code": "quota_exceeded",
+                    "message": f"monthly execution quota ({proj.monthly_quota}) reached for this project"}})
         if not execution:
             execution = models.Execution(project_id=project_id, external_id=str(external_id),
                                          agent_name=meta.get("agent_name"), agent_version=meta.get("agent_version"),
@@ -777,7 +892,14 @@ def create_app(engine=None) -> FastAPI:
         run.metrics = metrics
         audit(db, project_id, cred, "evaluation.run", run.id, {"metrics": metrics})
         db.commit()
-        return {"id": run.id, "status": run.status, "metrics": metrics, "results": results}
+        proj_obj = db.query(models.Project).filter_by(id=project_id).first()
+        webhook_info = None
+        if proj_obj is not None and proj_obj.webhook_url and "evaluation.completed" in (proj_obj.webhook_events or []):
+            webhook_info = _notify_webhook(app, proj_obj, {
+                "event": "evaluation.completed", "project_id": project_id,
+                "text": f"Loop evaluation {run.id[:8]} completed: pass rate {metrics.get('deterministic_pass_rate')} ({metrics.get('passed_count')}/{metrics.get('determined_count')} determined)",
+                "run_id": run.id, "metrics": metrics})
+        return {"id": run.id, "status": run.status, "metrics": metrics, "results": results, "webhook": webhook_info}
 
     @app.get("/v1/projects/{project_id}/evaluations")
     def list_evaluations(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep), limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
@@ -917,6 +1039,73 @@ def create_app(engine=None) -> FastAPI:
         audit(db, project_id, cred, "webhook.test", project_id, {"delivered": result.get("delivered")})
         db.commit()
         return result
+
+    # ---------- quota & schedules ----------
+    @app.put("/v1/projects/{project_id}/quota")
+    def set_quota(project_id: str, req: QuotaReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role not in ("owner", "admin"):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "quota config requires owner/admin"}})
+        if req.monthly_quota is not None and req.monthly_quota < 0:
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "monthly_quota must be >= 0 or null"}})
+        proj = get_project_or_404(db, project_id)
+        proj.monthly_quota = req.monthly_quota
+        audit(db, project_id, cred, "quota.configure", project_id, {"monthly_quota": req.monthly_quota})
+        db.commit()
+        return {"project_id": project_id, "monthly_quota": proj.monthly_quota}
+
+    @app.post("/v1/projects/{project_id}/schedules", status_code=201)
+    def create_schedule(project_id: str, req: ScheduleReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        for s in req.evaluators:
+            if s.get("type") not in ev_engine.KNOWN_TYPES + ["llm_judge"]:
+                raise HTTPException(422, detail={"error": {"code": "validation", "message": f"unknown evaluator {s.get('type')}"}})
+        existing = db.query(models.EvaluationSchedule).filter_by(project_id=project_id, name=req.name).first()
+        if existing:
+            raise HTTPException(409, detail={"error": {"code": "conflict", "message": "schedule with this name exists"}})
+        sch = models.EvaluationSchedule(project_id=project_id, name=req.name, dataset_version_id=req.dataset_version_id,
+                                        execution_ids=req.execution_ids or [], evaluators=req.evaluators or [], enabled=req.enabled)
+        db.add(sch); audit(db, project_id, cred, "schedule.create", req.name, {})
+        db.commit()
+        return {"id": sch.id, "name": sch.name, "enabled": sch.enabled, "project_id": project_id}
+
+    @app.get("/v1/projects/{project_id}/schedules")
+    def list_schedules(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        rows = db.query(models.EvaluationSchedule).filter_by(project_id=project_id).all()
+        return {"schedules": [{"id": s.id, "name": s.name, "enabled": s.enabled, "dataset_version_id": s.dataset_version_id,
+                               "execution_ids": s.execution_ids, "evaluators": s.evaluators, "last_run_id": s.last_run_id,
+                               "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None} for s in rows]}
+
+    @app.delete("/v1/projects/{project_id}/schedules/{schedule_id}")
+    def delete_schedule(project_id: str, schedule_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        sch = db.query(models.EvaluationSchedule).filter_by(id=schedule_id, project_id=project_id).first()
+        if not sch:
+            raise HTTPException(404, detail={"error": {"code": "not_found", "message": "schedule not found"}})
+        db.delete(sch); db.commit()
+        return {"deleted": True, "id": schedule_id}
+
+    @app.post("/v1/projects/{project_id}/schedules/run-due")
+    def run_due_schedules(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        """Run every enabled schedule now (call from cron/CI). Returns per-schedule outcomes."""
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        results = []
+        for sch in db.query(models.EvaluationSchedule).filter_by(project_id=project_id, enabled=True).all():
+            try:
+                out = run_evaluation(project_id, EvalRunReq(dataset_version_id=sch.dataset_version_id,
+                                        execution_ids=list(sch.execution_ids or []), evaluators=list(sch.evaluators or [])),
+                                     cred=cred, db=db)
+                sch.last_run_id = out["id"]; sch.last_run_at = datetime.now(timezone.utc); db.commit()
+                results.append({"schedule": sch.name, "ok": True, "run_id": out["id"], "metrics": out["metrics"]})
+            except HTTPException as e:
+                results.append({"schedule": sch.name, "ok": False, "error": e.detail})
+            except Exception as e:
+                results.append({"schedule": sch.name, "ok": False, "error": str(e)[:200]})
+        return {"ran": len(results), "results": results}
 
     # ---------- retention & audit ----------
     @app.post("/v1/projects/{project_id}/retention/run")

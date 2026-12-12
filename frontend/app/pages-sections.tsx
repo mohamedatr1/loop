@@ -134,6 +134,8 @@ export function EvaluationsSection() {
           </table>
         </div></div>
       )}
+      <SchedulesBlock />
+
       {sel && (
         <section className="section">
           <div className="section-head"><div className="section-title">Run <span className="mono">{sel.id.slice(0, 8)}</span></div></div>
@@ -149,6 +151,74 @@ export function EvaluationsSection() {
         </section>
       )}
     </div>
+  );
+}
+
+function SchedulesBlock() {
+  const [rows, setRows] = useState<any[]>([]);
+  const [msg, setMsg] = useState("");
+  const [name, setName] = useState("");
+  const [dvid, setDvid] = useState("");
+  const [execIds, setExecIds] = useState("");
+  const [evals, setEvals] = useState('[{"type":"exact_match","config":{}}]');
+  async function load() {
+    const p = getProject(); if (!p) return;
+    try { setRows((await api(`/v1/projects/${p}/schedules`)).schedules || []); } catch { /* schedules optional */ }
+  }
+  useEffect(() => { load(); }, []);
+  async function create() {
+    const p = getProject();
+    try {
+      await api(`/v1/projects/${p}/schedules`, { method: "POST", body: JSON.stringify({
+        name, dataset_version_id: dvid || null,
+        execution_ids: execIds.split(",").map((s) => s.trim()).filter(Boolean),
+        evaluators: JSON.parse(evals || "[]") }) });
+      setMsg("Schedule created."); load();
+    } catch (e: any) { setMsg(`Error: ${e.message}`); }
+  }
+  async function runDue() {
+    const p = getProject();
+    try {
+      const r = await api(`/v1/projects/${p}/schedules/run-due`, { method: "POST", body: "{}" });
+      setMsg(`Ran ${r.ran} schedule(s).`);
+    } catch (e: any) { setMsg(`Error: ${e.message}`); }
+  }
+  async function del(id: string) {
+    const p = getProject();
+    try { await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/schedules/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` } }); load(); }
+    catch { /* refresh below */ }
+  }
+  return (
+    <section className="section">
+      <div className="section-head">
+        <div><div className="section-title">Scheduled evaluations</div>
+        <div className="section-desc">Call “Run due” from cron/CI, or create schedules here and trigger them on your cadence.</div></div>
+        <button className="btn secondary sm" onClick={runDue}>Run due schedules</button>
+      </div>
+      {msg && <p className="small muted">{msg}</p>}
+      <div className="box box-flush" style={{ marginBottom: 12 }}>
+        {rows.length === 0 ? <div className="empty">No schedules yet.</div> : (
+          <div className="tablewrap"><table>
+            <thead><tr><th>Name</th><th>Enabled</th><th>Evaluators</th><th>Last run</th><th style={{ width: 90 }}>Action</th></tr></thead>
+            <tbody>{rows.map((s) => (
+              <tr key={s.id}><td>{s.name}</td><td>{s.enabled ? "yes" : "no"}</td>
+              <td>{(s.evaluators || []).map((e: any) => e.type).join(", ")}</td>
+              <td className="mono muted">{s.last_run_id ? s.last_run_id.slice(0, 8) : "—"}</td>
+              <td><button className="btn secondary sm" onClick={() => del(s.id)}>Delete</button></td></tr>))}
+            </tbody>
+          </table></div>
+        )}
+      </div>
+      <div className="box box-pad" style={{ maxWidth: 860 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+          <div className="field" style={{ marginBottom: 0 }}><label htmlFor="sch-n">Schedule name</label><input id="sch-n" value={name} onChange={(e) => setName(e.target.value)} placeholder="nightly-regression" /></div>
+          <div className="field" style={{ marginBottom: 0 }}><label htmlFor="sch-d">Dataset version ID (optional)</label><input id="sch-d" className="mono" value={dvid} onChange={(e) => setDvid(e.target.value)} /></div>
+          <div className="field" style={{ marginBottom: 0 }}><label htmlFor="sch-e">Execution IDs (comma-separated)</label><input id="sch-e" className="mono" value={execIds} onChange={(e) => setExecIds(e.target.value)} placeholder="uuid, uuid" /></div>
+          <div className="field" style={{ marginBottom: 0 }}><label htmlFor="sch-v">Evaluators (JSON)</label><input id="sch-v" className="mono" value={evals} onChange={(e) => setEvals(e.target.value)} /></div>
+        </div>
+        <div style={{ marginTop: 12 }}><button className="btn" onClick={create} disabled={!name.trim()}>Create schedule</button></div>
+      </div>
+    </section>
   );
 }
 
@@ -334,11 +404,61 @@ export function SettingsSection() {
         </div>
       </section>
 
+      <QuotaWebhookForms proj={proj} reload={load} />
+
       <section className="section">
         <div className="section-head"><div><div className="section-title">Danger zone</div><div className="section-desc">Permanently removes executions, events, datasets, evaluations, replays, and keys. Requires the project owner key.</div></div></div>
         <button className="btn danger" onClick={deleteProject}>Delete project</button>
       </section>
     </div>
+  );
+}
+
+function QuotaWebhookForms({ proj, reload }: { proj: any; reload: () => void }) {
+  const [quota, setQuota] = useState("");
+  const [whUrl, setWhUrl] = useState("");
+  const [whSecret, setWhSecret] = useState("");
+  const [whEvents, setWhEvents] = useState("gate.completed");
+  const [msg, setMsg] = useState("");
+  if (!proj) return null;
+  async function saveQuota() {
+    const p = getProject();
+    try {
+      await api(`/v1/projects/${p}/quota`, { method: "PUT", body: JSON.stringify({ monthly_quota: quota.trim() === "" ? null : Number(quota) }) });
+      setMsg("Quota saved."); reload();
+    } catch (e: any) { setMsg(`Error: ${e.message}`); }
+  }
+  async function saveWebhook() {
+    const p = getProject();
+    try {
+      await api(`/v1/projects/${p}/webhook`, { method: "PUT", body: JSON.stringify({
+        url: whUrl, secret: whSecret || null,
+        events: whEvents.split(",").map((s) => s.trim()).filter(Boolean) }) });
+      setMsg("Webhook saved.");
+    } catch (e: any) { setMsg(`Error: ${e.message}`); }
+  }
+  return (
+    <>
+      <section className="section">
+        <div className="section-head"><div><div className="section-title">Usage quota</div><div className="section-desc">Maximum new executions per calendar month. Leave empty for unlimited. Ingestion returns 429 once reached.</div></div></div>
+        <div className="inline-form">
+          <div className="field"><label htmlFor="quota">Monthly execution quota</label><input id="quota" type="number" min="0" value={quota} onChange={(e) => setQuota(e.target.value)} placeholder="Unlimited" style={{ width: 180 }} /></div>
+          <button className="btn" onClick={saveQuota}>Save quota</button>
+        </div>
+      </section>
+      <section className="section">
+        <div className="section-head"><div><div className="section-title">Webhook notifications</div><div className="section-desc">Signed (HMAC-SHA256) JSON POSTs — compatible with Slack incoming webhooks. Events: gate.completed, evaluation.completed.</div></div></div>
+        <div className="box box-pad" style={{ maxWidth: 860 }}>
+          <div className="field"><label htmlFor="wh-url">Webhook URL</label><input id="wh-url" className="mono" value={whUrl} onChange={(e) => setWhUrl(e.target.value)} placeholder="https://hooks.slack.com/…" /></div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+            <div className="field" style={{ marginBottom: 0 }}><label htmlFor="wh-secret">Signing secret (optional)</label><input id="wh-secret" className="mono" type="password" value={whSecret} onChange={(e) => setWhSecret(e.target.value)} /></div>
+            <div className="field" style={{ marginBottom: 0 }}><label htmlFor="wh-ev">Events (comma-separated)</label><input id="wh-ev" className="mono" value={whEvents} onChange={(e) => setWhEvents(e.target.value)} /></div>
+          </div>
+          <div style={{ marginTop: 12 }}><button className="btn" onClick={saveWebhook}>Save webhook</button></div>
+          {msg && <p className="small muted" style={{ marginTop: 10 }}>{msg}</p>}
+        </div>
+      </section>
+    </>
   );
 }
 
