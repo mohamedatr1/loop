@@ -16,6 +16,10 @@ export default function Overview() {
   const [projName, setProjName] = useState("");
   const [orgProjects, setOrgProjects] = useState<any[]>([]);
   const [connMsg, setConnMsg] = useState("");
+  const [showReset, setShowReset] = useState(false);
+  const [resetMsg, setResetMsg] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [newPw, setNewPw] = useState("");
 
   async function load() {
     try {
@@ -141,8 +145,44 @@ export default function Overview() {
                 }
                 catch (e: any) { setErr(String(e.message || e)); }
               }}>Sign in</button>
+              <button className="btn secondary" onClick={() => setShowReset(!showReset)}>Forgot password?</button>
               <span className="small muted">Mints a 30-day project key for your account.</span>
             </div>
+            {showReset && (
+              <div style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
+                <div className="field" style={{ maxWidth: 420 }}>
+                  <label htmlFor="fr-email">Email</label>
+                  <input id="fr-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+                </div>
+                <button className="btn secondary" onClick={async () => {
+                  try {
+                    const d = await postPublic("/v1/auth/forgot-password", { email });
+                    if (d.reset_token) setResetToken(d.reset_token);
+                    setResetMsg(d.reset_token
+                      ? "Dev mode: your reset code is shown below (no email configured on this server)."
+                      : "If an account exists for this email, a reset code is on its way to your inbox.");
+                  } catch (e: any) { setResetMsg(`Error: ${e.message}`); }
+                }}>Send reset code</button>
+                {resetToken && (
+                  <div style={{ marginTop: 12 }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, maxWidth: 640 }}>
+                      <div className="field" style={{ marginBottom: 0 }}><label htmlFor="fr-tok">Reset code</label><input id="fr-tok" className="mono" value={resetToken} onChange={(e) => setResetToken(e.target.value)} /></div>
+                      <div className="field" style={{ marginBottom: 0 }}><label htmlFor="fr-pw">New password (8+ characters)</label><input id="fr-pw" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" /></div>
+                    </div>
+                    <div style={{ marginTop: 10 }}>
+                      <button className="btn" onClick={async () => {
+                        try {
+                          await postPublic("/v1/auth/reset-password", { token: resetToken, new_password: newPw });
+                          setResetMsg("Password updated. Sign in with your new password.");
+                          setShowReset(false); setPassword("");
+                        } catch (e: any) { setResetMsg(`Error: ${e.message}`); }
+                      }}>Set new password</button>
+                    </div>
+                  </div>
+                )}
+                {resetMsg && <p className="small muted" role="status" style={{ marginTop: 10 }}>{resetMsg}</p>}
+              </div>
+            )}
           </>)}
 
           {mode === "register" && (<>

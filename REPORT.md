@@ -67,8 +67,8 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **46 passed** (SQLite).
-- `python scripts/run_postgres_tests.py` → **46 passed** on real PostgreSQL
+- `python -m pytest backend/tests sdk/tests -q` → **49 passed** (SQLite).
+- `python scripts/run_postgres_tests.py` → **49 passed** on real PostgreSQL
   16.2 (pgserver cluster, no Docker).
 - `python scripts/production_check.py` → **0 FAIL** against the live local
   production-style `.env` (generated secret, registration posture explicit).
@@ -150,6 +150,7 @@ hidden — route indeterminate results to human review in your workflow.
 | Promote execution → dataset test case (API + UI button) | VERIFIED |
 | Prometheus `/metrics` (counts only) | VERIFIED |
 | Real-browser dashboard E2E (Playwright click-through) | VERIFIED — caught & fixed a real CORS bug |
+| Visual dataset editor, audit viewer, execution search, password reset | VERIFIED (tests + browser E2E 13/13) |
 | Payload offload (local FS) transparency | VERIFIED (S3 backend implemented, untested without bucket/boto3) |
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |

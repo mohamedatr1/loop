@@ -8,6 +8,7 @@ export default function Executions() {
   const [err, setErr] = useState("");
   const [status, setStatus] = useState("");
   const [agent, setAgent] = useState("");
+  const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
 
   async function load(off = offset) {
@@ -17,11 +18,12 @@ export default function Executions() {
       const q = new URLSearchParams({ limit: "50", offset: String(off) });
       if (status) q.set("status", status);
       if (agent) q.set("agent_name", agent);
+      if (search) q.set("q", search);
       const d = await api(`/v1/projects/${p}/executions?${q}`);
       setRows(d.executions); setTotal(d.total); setErr("");
     } catch (e: any) { setErr(String(e.message || e)); }
   }
-  useEffect(() => { load(0); }, [status, agent]);
+  useEffect(() => { load(0); }, [status, agent, search]);
 
   return (
     <div>
@@ -44,6 +46,10 @@ export default function Executions() {
         <div className="field" style={{ minWidth: 220 }}>
           <label htmlFor="ag">Agent name</label>
           <input id="ag" value={agent} onChange={(e) => setAgent(e.target.value)} placeholder="Filter by agent" />
+        </div>
+        <div className="field" style={{ minWidth: 240 }}>
+          <label htmlFor="q">Search</label>
+          <input id="q" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by execution ID, agent, or model" />
         </div>
       </div>
 

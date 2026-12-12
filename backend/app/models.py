@@ -249,6 +249,16 @@ class EvaluationSchedule(Base):
     __table_args__ = (UniqueConstraint("project_id", "name"),)
 
 
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+    id = Column(String, primary_key=True, default=uid)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = Column(String, nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=now)
+
+
 class RateHit(Base):
     __tablename__ = "rate_hits"
     id = Column(String, primary_key=True, default=uid)

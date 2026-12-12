@@ -39,8 +39,9 @@ export function DatasetsSection() {
         <div className="field"><label htmlFor="ds-name">New dataset name</label><input id="ds-name" placeholder="e.g. regression-suite" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 280 }} /></div>
         <button className="btn" onClick={create} disabled={!name.trim()}>Create dataset</button>
       </div>
+      {data.length > 0 && <AddCaseForm datasets={data} reload={load} />}
       {data.length === 0 ? (
-        <div className="box"><div className="empty"><strong>No datasets yet.</strong>Create one above, then add versioned cases via the API or CLI.</div></div>
+        <div className="box"><div className="empty"><strong>No datasets yet.</strong>Create one above, then add your first test case below.</div></div>
       ) : data.map((d) => (
         <section className="section" key={d.id} style={{ marginTop: 18 }}>
           <div className="section-head"><div className="section-title">{d.name}</div><span className="mono muted small">{d.id}</span></div>
@@ -57,6 +58,56 @@ export function DatasetsSection() {
         </section>
       ))}
     </div>
+  );
+}
+
+function AddCaseForm({ datasets, reload }: { datasets: any[]; reload: () => void }) {
+  const [dsId, setDsId] = useState("");
+  const [caseKey, setCaseKey] = useState("");
+  const [expected, setExpected] = useState("");
+  const [reqTool, setReqTool] = useState("");
+  const [msg, setMsg] = useState("");
+  const target = datasets.find((d) => d.id === dsId) || datasets[0];
+  async function submit() {
+    const p = getProject();
+    if (!target) return;
+    try {
+      const newCase: any = { case_key: caseKey.trim(), input: {}, context: {}, expected: {}, tags: ["dashboard"], criteria: {} };
+      if (expected.trim()) newCase.expected.output = expected.trim();
+      if (reqTool.trim()) newCase.expected.required_tool = reqTool.trim();
+      let cases: any[] = [newCase];
+      const latest = (target.versions || [])[0];
+      if (latest) {
+        const ver = await api(`/v1/projects/${p}/datasets/${target.id}/versions/${latest.id}`);
+        const prev = (ver.cases || []).map((c: any) => ({ case_key: c.case_key, input: c.input, context: c.context, expected: c.expected, tags: c.tags, criteria: c.criteria }));
+        if (prev.some((c: any) => c.case_key === newCase.case_key)) { setMsg(`Case "${newCase.case_key}" already exists in the latest version.`); return; }
+        cases = [...prev, newCase];
+      }
+      const r = await api(`/v1/projects/${p}/datasets/${target.id}/versions`, {
+        method: "POST", body: JSON.stringify({ cases, provenance: { source: "dashboard-editor" } }) });
+      setMsg(`Case "${newCase.case_key}" added — dataset v${r.version_no} created with ${r.case_count} cases.`);
+      setCaseKey(""); setExpected(""); setReqTool("");
+      reload();
+    } catch (e: any) { setMsg(`Error: ${e.message}`); }
+  }
+  return (
+    <section className="section" style={{ marginTop: 6, marginBottom: 22 }}>
+      <div className="section-head"><div><div className="section-title">Add a test case</div>
+      <div className="section-desc">Describe a correct run once — evaluations and gates will check every future run against it. Saving creates a new dataset version; old results never change.</div></div></div>
+      <div className="box box-pad" style={{ maxWidth: 860 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+          <div className="field" style={{ marginBottom: 0 }}><label htmlFor="ac-ds">Dataset</label>
+            <select id="ac-ds" style={{ width: "100%" }} value={target?.id || ""} onChange={(e) => setDsId(e.target.value)}>
+              {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select></div>
+          <div className="field" style={{ marginBottom: 0 }}><label htmlFor="ac-key">Case name</label><input id="ac-key" value={caseKey} onChange={(e) => setCaseKey(e.target.value)} placeholder="e.g. refund-happy-path" /></div>
+          <div className="field" style={{ marginBottom: 0 }}><label htmlFor="ac-exp">Expected output (exact text a correct run produces)</label><input id="ac-exp" value={expected} onChange={(e) => setExpected(e.target.value)} placeholder="e.g. Order A-1042 has been shipped via DHL." /></div>
+          <div className="field" style={{ marginBottom: 0 }}><label htmlFor="ac-tool">Required tool (optional)</label><input id="ac-tool" className="mono" value={reqTool} onChange={(e) => setReqTool(e.target.value)} placeholder="e.g. get_order_status" /></div>
+        </div>
+        <div style={{ marginTop: 12 }}><button className="btn" onClick={submit} disabled={!target || !caseKey.trim() || (!expected.trim() && !reqTool.trim())}>Add case</button></div>
+        {msg && <p className="small muted" style={{ marginTop: 10 }} role="status">{msg}</p>}
+      </div>
+    </section>
   );
 }
 
@@ -404,6 +455,8 @@ export function SettingsSection() {
         </div>
       </section>
 
+      <AuditBlock />
+
       <QuotaWebhookForms proj={proj} reload={load} />
 
       <section className="section">
@@ -411,6 +464,31 @@ export function SettingsSection() {
         <button className="btn danger" onClick={deleteProject}>Delete project</button>
       </section>
     </div>
+  );
+}
+
+function AuditBlock() {
+  const [rows, setRows] = useState<any[] | null>(null);
+  useEffect(() => {
+    const p = getProject(); if (!p) return;
+    api(`/v1/projects/${p}/audit?limit=25`).then((d) => setRows(d.audit || [])).catch(() => setRows([]));
+  }, []);
+  if (rows === null) return null;
+  return (
+    <section className="section">
+      <div className="section-head"><div><div className="section-title">Audit activity</div><div className="section-desc">Administrative actions in this project (keys, gates, datasets, logins).</div></div></div>
+      <div className="box box-flush">
+        {rows.length === 0 ? <div className="empty">No audit events, or your key cannot read them (owner/admin required).</div> : (
+          <div className="tablewrap"><table>
+            <thead><tr><th>Action</th><th>Target</th><th>When</th></tr></thead>
+            <tbody>{rows.map((a) => (
+              <tr key={a.id}><td>{a.action}</td><td className="mono muted">{a.target ? String(a.target).slice(0, 24) : "—"}</td>
+              <td className="muted">{a.created_at ? new Date(a.created_at).toLocaleString() : "—"}</td></tr>))}
+            </tbody>
+          </table></div>
+        )}
+      </div>
+    </section>
   );
 }
 

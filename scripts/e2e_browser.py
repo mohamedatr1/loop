@@ -76,8 +76,15 @@ with sync_playwright() as p:
 
     # Datasets page shows the promoted case's dataset
     page.goto("http://localhost:3000/datasets", wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_selector("text=promoted-cases", timeout=20000)
+    page.wait_for_selector("#ac-key", timeout=20000)
     check("datasets page shows promoted dataset", "promoted-cases" in page.inner_text("body"))
+    # Visual dataset editor: add a case without any API/JSON knowledge
+    page.select_option("#ac-ds", label="promoted-cases")
+    page.fill("#ac-key", "browser-added-case")
+    page.fill("#ac-exp", "Order A-1042 has been shipped via DHL.")
+    page.get_by_role("button", name="Add case").click()
+    page.wait_for_selector("text=browser-added-case", timeout=20000)
+    check("dataset editor adds a case from the UI", "added" in page.inner_text("body").lower())
     page.screenshot(path=os.path.join(ROOT, "dashboard-proof.png"), full_page=True)
     print("screenshot saved: dashboard-proof.png")
 
@@ -88,6 +95,9 @@ with sync_playwright() as p:
     page.goto("http://localhost:3000/gates", wait_until="domcontentloaded", timeout=60000)
     page.wait_for_selector("text=Run gate", timeout=20000)
     check("gates page renders", "Run gate" in page.inner_text("body"))
+    page.goto("http://localhost:3000/settings", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_selector("text=Audit activity", timeout=20000)
+    check("settings shows audit activity", "Audit activity" in page.inner_text("body"))
 
     browser.close()
 

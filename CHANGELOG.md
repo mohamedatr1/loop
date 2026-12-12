@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.2.0 — 2026-12-12
+
+- **Visual dataset editor** in the dashboard: add test cases with plain
+  fields (name, expected output, required tool) — no API/JSON needed.
+  Each save creates a new immutable dataset version.
+- **Execution search** by ID/agent/model from the Executions page.
+- **Audit activity** view in Settings (owner/admin).
+- **Forgot/reset password flow** (PBKDF2 accounts, single-use hashed
+  tokens, SMTP delivery when configured, dev-expose mode for local use).
+- Browser E2E extended to 13 checks incl. editor + audit (all passing).
+
 ## v1.1.2 — 2026-12-12
 
 - Connect button now gives explicit feedback (“Connected — N executions…”)

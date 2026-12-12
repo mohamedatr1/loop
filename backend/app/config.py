@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     oidc_client_id: str = _f("", "LOOP_OIDC_CLIENT_ID", "OIDC_CLIENT_ID")
     oidc_client_secret: str = _f("", "LOOP_OIDC_CLIENT_SECRET", "OIDC_CLIENT_SECRET")
     oidc_redirect_uri: str = _f("", "LOOP_OIDC_REDIRECT_URI", "OIDC_REDIRECT_URI")
+    smtp_host: str = _f("", "LOOP_SMTP_HOST", "SMTP_HOST")
+    smtp_port: int = _f(587, "LOOP_SMTP_PORT", "SMTP_PORT")
+    smtp_username: str = _f("", "LOOP_SMTP_USERNAME", "SMTP_USERNAME")
+    smtp_password: str = _f("", "LOOP_SMTP_PASSWORD", "SMTP_PASSWORD")
+    smtp_from: str = _f("loop@localhost", "LOOP_SMTP_FROM", "SMTP_FROM")
+    expose_reset_token: bool = _f(False, "LOOP_EXPOSE_RESET_TOKEN", "EXPOSE_RESET_TOKEN")  # dev-only: return token in API response
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 

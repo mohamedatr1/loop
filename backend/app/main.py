@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from . import models
@@ -209,6 +209,15 @@ class OidcCallbackReq(BaseModel):
     code: str
     redirect_uri: Optional[str] = None
     state: Optional[str] = None
+
+
+class ForgotReq(BaseModel):
+    email: str
+
+
+class ResetReq(BaseModel):
+    token: str
+    new_password: str
 
 
 def create_app(engine=None) -> FastAPI:
@@ -492,6 +501,67 @@ def create_app(engine=None) -> FastAPI:
         return {"api_key": first["api_key"], "project_id": first["project_id"], "role": first["role"],
                 "user": {"id": user.id, "email": email}, "projects": projects_out}
 
+    # ---------- password reset ----------
+    def _send_reset_email(to: str, token: str) -> bool:
+        if not settings.smtp_host:
+            return False
+        import smtplib
+        from email.message import EmailMessage
+        msg = EmailMessage()
+        msg["Subject"] = "Reset your Loop password"
+        msg["From"] = settings.smtp_from
+        msg["To"] = to
+        msg.set_content(f"Reset your Loop password within 1 hour using this code:\n\n{token}\n\nIf you did not request this, ignore this email.\n")
+        try:
+            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as s:
+                if settings.smtp_username:
+                    s.starttls()
+                    s.login(settings.smtp_username, settings.smtp_password)
+                s.send_message(msg)
+            return True
+        except Exception as e:
+            log.warning("reset email failed: %s", e)
+            return False
+
+    @app.post("/v1/auth/forgot-password")
+    def forgot_password(req: ForgotReq, db: Session = Depends(db_dep)):
+        check_rate(f"forgot:{req.email.lower()}", 5, db=db, backend=settings.rate_limit_backend)
+        user = db.query(models.User).filter_by(email=req.email).first()
+        out = {"sent": True, "message": "If an account exists for this email, a reset code is on its way."}
+        if user and user.password_hash:
+            import secrets as _secrets
+            raw = _secrets.token_urlsafe(32)
+            db.add(models.PasswordResetToken(user_id=user.id, token_hash=hash_key(raw),
+                                             expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+            db.commit()
+            if settings.expose_reset_token:
+                out["reset_token"] = raw  # dev/self-hosted without SMTP only
+                out["message"] = "Reset code generated (dev mode: shown here because email is not configured)."
+            elif not _send_reset_email(user.email, raw):
+                log.warning("password reset requested for %s but SMTP is not configured; set LOOP_SMTP_* or LOOP_EXPOSE_RESET_TOKEN=true", user.email)
+        return out
+
+    @app.post("/v1/auth/reset-password")
+    def reset_password(req: ResetReq, db: Session = Depends(db_dep)):
+        if len(req.new_password) < 8:
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "new_password must be >= 8 chars"}})
+        tok = db.query(models.PasswordResetToken).filter_by(token_hash=hash_key(req.token)).first()
+        if not tok or tok.used_at is not None:
+            raise HTTPException(400, detail={"error": {"code": "invalid_token", "message": "reset code is invalid or already used"}})
+        exp = tok.expires_at if tok.expires_at.tzinfo else tok.expires_at.replace(tzinfo=timezone.utc)
+        if exp < datetime.now(timezone.utc):
+            raise HTTPException(400, detail={"error": {"code": "invalid_token", "message": "reset code expired — request a new one"}})
+        user = db.query(models.User).filter_by(id=tok.user_id).first()
+        if not user:
+            raise HTTPException(400, detail={"error": {"code": "invalid_token", "message": "reset code is invalid"}})
+        user.password_hash = hash_password(req.new_password)
+        tok.used_at = datetime.now(timezone.utc)
+        mship = db.query(models.ProjectMember).filter_by(user_id=user.id).first()
+        if mship:
+            db.add(models.AuditLog(project_id=mship.project_id, actor_user_id=user.id, action="auth.password_reset", target=user.id, details={}))
+        db.commit()
+        return {"reset": True}
+
     # ---------- organizations ----------
     @app.get("/v1/organizations/{org_id}/projects")
     def list_org_projects(org_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
@@ -734,14 +804,21 @@ def create_app(engine=None) -> FastAPI:
     @app.get("/v1/projects/{project_id}/executions")
     def list_executions(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep),
                         limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
-                        status: Optional[str] = None, agent_name: Optional[str] = None):
+                        status: Optional[str] = None, agent_name: Optional[str] = None,
+                        q: Optional[str] = None):
         if cred.project_id != project_id:
             raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
-        q = db.query(models.Execution).filter_by(project_id=project_id)
+        query = db.query(models.Execution).filter_by(project_id=project_id)
         if status:
-            q = q.filter_by(status=status)
+            query = query.filter_by(status=status)
         if agent_name:
-            q = q.filter_by(agent_name=agent_name)
+            query = query.filter_by(agent_name=agent_name)
+        if q:
+            like = f"%{q}%"
+            query = query.filter(or_(models.Execution.external_id.ilike(like),
+                                     models.Execution.agent_name.ilike(like),
+                                     models.Execution.model.ilike(like)))
+        q = query
         total = q.count()
         rows = q.order_by(models.Execution.created_at.desc()).offset(offset).limit(limit).all()
         return {"executions": [execution_to_dict(r, app.state.storage) for r in rows], "total": total, "limit": limit, "offset": offset}
