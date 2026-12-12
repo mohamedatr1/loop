@@ -1,0 +1,67 @@
+"""Real browser E2E: drives the actual Loop dashboard UI in Chromium.
+
+Flow: open one-click connect link -> overview shows guide + live data ->
+Executions list loads -> open the real provider run's trace -> click
+"Promote to dataset" -> click "Recorded replay". Asserts on visible UI text.
+Writes dashboard-proof.png. Exit 0 only if every assertion passes.
+"""
+import os, re, sys
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+import httpx
+from playwright.sync_api import sync_playwright
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+creds = open(os.path.join(ROOT, ".dev-creds.txt")).read()
+PID = re.search(r"Project ID: (\S+)", creds).group(1)
+KEY = re.search(r"API Key: (\S+)", creds).group(1)
+LINK = f"http://localhost:3000/?loop_key={KEY}&loop_project={PID}"
+H = {"Authorization": f"Bearer {KEY}"}
+
+# Resolve the real provider run id via API (navigation target only; all
+# assertions below are on rendered UI).
+exs = httpx.get(f"http://127.0.0.1:8000/v1/projects/{PID}/executions?limit=50&agent_name=real-support-agent",
+                headers=H, timeout=10).json()["executions"]
+target = [e for e in exs if e["external_id"] == "real-order-status"][0]
+print("target execution:", target["id"], target["external_id"])
+
+failures = []
+
+def check(label, cond):
+    print(("PASS " if cond else "FAIL ") + label, flush=True)
+    if not cond:
+        failures.append(label)
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    page.goto(LINK, wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(3000)
+    body = page.inner_text("body")
+    check("overview connected (guide visible)", "How Loop works" in body)
+    check("overview recent executions loaded", "load" in body.lower() or "support" in body.lower())
+
+    page.goto("http://localhost:3000/executions", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_selector("text=load-t0-24", timeout=20000)
+    check("executions list shows live data", "load-t0-24" in page.inner_text("body"))
+
+    page.goto(f"http://localhost:3000/executions/{target['id']}", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_selector("text=Timeline", timeout=20000)
+    page.wait_for_timeout(1500)
+    trace = page.inner_text("body")
+    check("trace timeline shows tool.request", "tool.request" in trace)
+    check("trace shows real shipped output", "shipped" in trace.lower())
+
+    page.get_by_role("button", name="Promote to dataset").click()
+    page.wait_for_selector("text=Promoted to dataset", timeout=20000)
+    check("promote button works from UI", "Promoted to dataset" in page.inner_text("body"))
+
+    page.get_by_role("button", name="Recorded replay").click()
+    page.wait_for_selector("text=side_effects", timeout=20000)
+    check("recorded replay works from UI", "recorded" in page.inner_text("body").lower())
+
+    page.screenshot(path=os.path.join(ROOT, "dashboard-proof.png"), full_page=True)
+    print("screenshot saved: dashboard-proof.png")
+    browser.close()
+
+print("BROWSER E2E:", "FAILED " + str(failures) if failures else "ALL PASS")
+sys.exit(1 if failures else 0)

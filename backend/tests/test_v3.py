@@ -7,6 +7,30 @@ from fastapi.testclient import TestClient
 from conftest import make_execution
 
 
+def test_promote_and_metrics(client, boot):
+    pid, H = boot["project_id"], boot["headers"]
+    out = make_execution(client, boot, "promote-me", "promoted output", events_extra=[
+        {"client_event_id": "promote-me-t", "sequence_no": 3, "type": "tool.request", "span_id": "root", "name": "lookup",
+         "payload": {"tool_name": "lookup", "arguments": {"q": "x"}}}])
+    r = client.post(f"/v1/projects/{pid}/executions/{out['execution_id']}/promote", headers=H, json={})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["dataset_name"] == "promoted-cases" and d["case_key"] == "promote-me"
+    ver = client.get(f"/v1/projects/{pid}/datasets/{d['dataset_id']}/versions/{d['dataset_version_id']}", headers=H).json()
+    case = ver["cases"][0]
+    assert case["expected"]["output"] == "promoted output" and case["expected"]["required_tool"] == "lookup"
+    # second promote of same case conflicts
+    assert client.post(f"/v1/projects/{pid}/executions/{out['execution_id']}/promote", headers=H, json={}).status_code == 409
+    # promoted case evaluates green through the normal path
+    run = client.post(f"/v1/projects/{pid}/evaluations/run", headers=H, json={
+        "dataset_version_id": d["dataset_version_id"], "execution_ids": [out["execution_id"]],
+        "evaluators": [{"type": "exact_match", "config": {}}, {"type": "required_tool", "config": {}}]}).json()
+    assert run["metrics"]["deterministic_pass_rate"] == 1.0
+    # metrics endpoint (prometheus text, counts only)
+    m = client.get("/metrics")
+    assert m.status_code == 200 and "loop_executions_total" in m.text and "loop_events_total" in m.text
+
+
 def test_org_projects_and_quota(client, boot):
     pid, H = boot["project_id"], boot["headers"]
     me = client.get(f"/v1/projects/{pid}", headers=H).json()

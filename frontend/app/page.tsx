@@ -158,6 +158,15 @@ export default function Overview() {
       </section>
 
       <section className="section">
+        <div className="section-head"><div><div className="section-title">How Loop works</div><div className="section-desc">Three steps — no engineering knowledge needed to follow along.</div></div></div>
+        <div className="statstrip" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+          <div><div className="stat-label">Step 1 — Record</div><div style={{ fontWeight: 600, marginTop: 4 }}>Your agent runs</div><div className="stat-note">The SDK quietly saves everything the agent did — questions, answers, tools, errors.</div></div>
+          <div><div className="stat-label">Step 2 — Inspect</div><div style={{ fontWeight: 600, marginTop: 4 }}>See exactly what happened</div><div className="stat-note">Open any execution to replay its timeline step by step, in order.</div></div>
+          <div><div className="stat-label">Step 3 — Prevent regressions</div><div style={{ fontWeight: 600, marginTop: 4 }}>Turn failures into tests</div><div className="stat-note">Promote any execution to a dataset case in one click. Quality gates then block bad changes automatically.</div></div>
+        </div>
+      </section>
+
+      <section className="section">
         <div className="section-head">
           <div className="section-title">Recent executions</div>
           <a href="/executions">View all →</a>

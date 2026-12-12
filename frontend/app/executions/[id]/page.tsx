@@ -49,6 +49,13 @@ export default function TraceDetail({ params }: { params: { id: string } }) {
           <p className="page-desc mono">{ex.external_id}</p>
         </div>
         <div className="page-actions row">
+          <button className="btn secondary" onClick={async () => {
+            const p = getProject();
+            try {
+              const r = await api(`/v1/projects/${p}/executions/${params.id}/promote`, { method: "POST", body: "{}" });
+              setReplayMsg(`Promoted to dataset "${r.dataset_name}" v${r.version_no} as case "${r.case_key}". Open Datasets to see it, or run it from Evaluations.`);
+            } catch (e: any) { setReplayMsg(`Promote failed: ${e.message}`); }
+          }}>Promote to dataset</button>
           <button className="btn secondary" onClick={() => replay("recorded")}>Recorded replay</button>
           <button className="btn danger" onClick={() => replay("live")}>Live rerun (mocked tools)</button>
         </div>

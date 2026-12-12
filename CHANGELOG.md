@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.1.0 — 2026-12-12
+
+- **Promote to dataset**: one-click promotion of any recorded execution into
+  a versioned dataset test case (API + trace-page button), with expected
+  output/required-tool inferred from the recording.
+- **Prometheus `/metrics`** endpoint (aggregate counts only).
+- **Browser E2E**: Playwright click-through of the real dashboard
+  (`scripts/e2e_browser.py`) — connect → list → trace → promote → replay,
+  screenshot proof in `dashboard-proof.png`. This caught and fixed a real
+  CORS bug (127.0.0.1 origin) during development.
+- **Non-technical onboarding**: plain-language “How Loop works” guide on the
+  Overview page; one-click connect links (`?loop_key&loop_project`).
+- Go-live drill completed: live PostgreSQL stack, load test, backup/restore
+  drill, owner-key rotation (see RESULTS.md).
+
 ## v1.0.0 — 2026-12-12
 
 First production release. Verified end-to-end locally on SQLite and

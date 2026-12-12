@@ -147,6 +147,9 @@ hidden — route indeterminate results to human review in your workflow.
 | Multi-project login keys + organization project list/switcher | VERIFIED |
 | OIDC SSO authorize/callback (stub-IdP contract tests; live IdP = your config) | VERIFIED (contract) |
 | evaluation.completed signed webhooks | VERIFIED |
+| Promote execution → dataset test case (API + UI button) | VERIFIED |
+| Prometheus `/metrics` (counts only) | VERIFIED |
+| Real-browser dashboard E2E (Playwright click-through) | VERIFIED — caught & fixed a real CORS bug |
 | Payload offload (local FS) transparency | VERIFIED (S3 backend implemented, untested without bucket/boto3) |
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |

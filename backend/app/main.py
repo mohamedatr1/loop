@@ -21,6 +21,9 @@ from .gates import evaluate_gate
 from .storage import make_storage, maybe_offload, resolve
 from .judge import run_judge
 
+import time as _time_mod
+_started_at = _time_mod.time()
+
 log = logging.getLogger("loop")
 logging.basicConfig(level=logging.INFO, format='{"logger":"%(name)s","level":"%(levelname)s","msg":"%(message)s"}')
 
@@ -312,6 +315,30 @@ def create_app(engine=None) -> FastAPI:
     @app.get("/health")
     def health():
         return {"status": "ok", "service": "loop", "version": "1.0.0"}
+
+    @app.get("/metrics")
+    def metrics(db: Session = Depends(db_dep)):
+        """Prometheus-compatible metrics (aggregate counts only, no payloads).
+
+        Restrict at your reverse proxy in production."""
+        import time as _time
+        lines = ["# HELP loop_uptime_seconds Process uptime in seconds",
+                 "# TYPE loop_uptime_seconds gauge",
+                 f"loop_uptime_seconds {int(_time.time() - _started_at)}",
+                 "# HELP loop_executions_total Recorded executions by status",
+                 "# TYPE loop_executions_total gauge"]
+        from sqlalchemy import func as _func
+        for status, count in db.query(models.Execution.status, _func.count(models.Execution.id)).group_by(models.Execution.status).all():
+            lines.append(f'loop_executions_total{{status="{status}"}} {count}')
+        lines += ["# HELP loop_events_total Recorded events", "# TYPE loop_events_total gauge",
+                  f"loop_events_total {db.query(_func.count(models.Event.id)).scalar() or 0}"]
+        passed = db.query(_func.count(models.EvaluationResult.id)).filter_by(passed=True).scalar() or 0
+        failed = db.query(_func.count(models.EvaluationResult.id)).filter_by(passed=False).scalar() or 0
+        lines += ["# HELP loop_evaluation_results_total Results by verdict",
+                  "# TYPE loop_evaluation_results_total gauge",
+                  f'loop_evaluation_results_total{{verdict="pass"}} {passed}',
+                  f'loop_evaluation_results_total{{verdict="fail"}} {failed}']
+        return JSONResponse(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     @app.get("/ready")
     def ready(db: Session = Depends(db_dep)):
@@ -744,6 +771,53 @@ def create_app(engine=None) -> FastAPI:
             d["payload"] = resolve(d["payload"], app.state.storage)
             evs.append(d)
         return {"events": evs, "count": len(rows)}
+
+    @app.post("/v1/projects/{project_id}/executions/{execution_id}/promote", status_code=201)
+    def promote_execution(project_id: str, execution_id: str, body: Optional[dict] = None,
+                          cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        """Turn a captured execution into a versioned dataset test case (one click).
+
+        Creates the dataset if needed and appends the case as a NEW dataset
+        version (previous versions untouched). Expected output/required tool
+        are taken from the recorded execution itself.
+        """
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        body = body or {}
+        ex = get_execution(db, project_id, execution_id)
+        ds_name = body.get("dataset_name") or "promoted-cases"
+        ds = db.query(models.Dataset).filter_by(project_id=project_id, name=ds_name).first()
+        if ds and ds.deleted_at:
+            raise HTTPException(409, detail={"error": {"code": "conflict", "message": "dataset name was deleted; choose another"}})
+        if not ds:
+            ds = models.Dataset(project_id=project_id, name=ds_name); db.add(ds); db.flush()
+        case_key = body.get("case_key") or ex.external_id or execution_id
+        latest = db.query(models.DatasetVersion).filter_by(dataset_id=ds.id).order_by(models.DatasetVersion.version_no.desc()).first()
+        prev_cases = []
+        if latest:
+            existing = db.query(models.TestCase).filter_by(dataset_version_id=latest.id).all()
+            if any(c.case_key == case_key for c in existing):
+                raise HTTPException(409, detail={"error": {"code": "conflict", "message": f"case {case_key} already exists in latest version"}})
+            prev_cases = [{"case_key": c.case_key, "input": c.input, "context": c.context,
+                           "expected": c.expected, "tags": c.tags, "criteria": c.criteria} for c in existing]
+        evs = events_for(db, ex.id, app.state.storage)
+        first_tool = next(((e.get("payload") or {}).get("tool_name") for e in evs if e.get("type") == "tool.request"), None)
+        expected = {"output": execution_to_dict(ex, app.state.storage)["output"]}
+        if first_tool:
+            expected["required_tool"] = first_tool
+        new_case = {"case_key": case_key,
+                    "input": {"execution_external_id": ex.external_id, "prompt": (ex.input_data or {}) if isinstance(ex.input_data, dict) else {}},
+                    "context": {"promoted_from_execution": ex.id, "agent": ex.agent_name, "model": ex.model},
+                    "expected": expected, "tags": ["promoted"], "criteria": {}}
+        v = models.DatasetVersion(dataset_id=ds.id, version_no=(latest.version_no + 1 if latest else 1),
+                                  provenance={"source": "promote-execution", "execution_id": ex.id})
+        db.add(v); db.flush()
+        for c in prev_cases + [new_case]:
+            db.add(models.TestCase(dataset_version_id=v.id, **c))
+        audit(db, project_id, cred, "execution.promote", ex.id, {"dataset": ds_name, "case_key": case_key, "version": v.version_no})
+        db.commit()
+        return {"dataset_id": ds.id, "dataset_name": ds_name, "dataset_version_id": v.id,
+                "version_no": v.version_no, "case_key": case_key, "created": True}
 
     # ---------- datasets ----------
     @app.post("/v1/projects/{project_id}/datasets", status_code=201)

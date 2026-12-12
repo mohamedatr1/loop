@@ -26,6 +26,8 @@ Auth: `Authorization: Bearer lp_...` (or X-API-Key). Errors:
 - DELETE /projects/{id} (owner key) -> cascaded deletion with counts
 - POST /projects/{id}/retention/run {dry_run}
 - GET /projects/{id}/audit
+- POST /projects/{id}/executions/{eid}/promote {dataset_name?, case_key?} -> new dataset version with the execution as a test case
+- GET /metrics -> Prometheus text (loop_executions_total, loop_events_total, loop_evaluation_results_total, uptime)
 - POST /auth/register {email,password,org_name,project_name} -> {api_key(once), project} (requires LOOP_ALLOW_REGISTRATION=true)
 - POST /auth/login {email,password} -> {api_key(30d), project_id, role}
 - PUT /projects/{id}/webhook {url,secret,events} ; POST /projects/{id}/webhook/test (HMAC-signed; gate.completed fired on gate runs)
