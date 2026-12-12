@@ -1,0 +1,2 @@
+# 0002 Storage & replay semantics
+Payloads stored as JSON columns in Postgres for the controlled-deployment scope; object-storage offload is a documented extension point (payload size limits enforced at ingestion instead). Recorded replay = pure function of stored events (zero external I/O). Server "live" mode = controlled simulation with recorded model outputs + tool allowlist/mock policy; real agent code executes SDK-side via GuardedTools. This keeps the server incapable of executing recorded tool calls against production systems.

@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: loop
+      POSTGRES_PASSWORD: ${LOOP_DB_PASSWORD:?set LOOP_DB_PASSWORD}
+      POSTGRES_DB: loop
+    volumes: ["loop_pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loop"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://loop:${LOOP_DB_PASSWORD}@db:5432/loop
+      LOOP_BOOTSTRAP_TOKEN: ${LOOP_BOOTSTRAP_TOKEN:?set LOOP_BOOTSTRAP_TOKEN}
+      LOOP_SECRET_KEY: ${LOOP_SECRET_KEY:?set LOOP_SECRET_KEY}
+    ports: ["8000:8000"]
+    depends_on: { db: { condition: service_healthy } }
+  web:
+    build: ./frontend
+    environment: { NEXT_PUBLIC_API_BASE: http://localhost:8000 }
+    ports: ["3000:3000"]
+    depends_on: [api]
+volumes: { loop_pg: {} }

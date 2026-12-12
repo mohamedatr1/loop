@@ -1,0 +1,695 @@
+from __future__ import annotations
+import hashlib, json, logging, uuid
+from datetime import datetime, timezone, timedelta
+from typing import Any, Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from . import models
+from .config import get_settings
+from .db import Base, SessionLocal, get_db, make_engine
+from .redaction import RedactionError, redact
+from .security import audit, get_credential, hash_key, mint_key, require_project
+from . import evaluators as ev_engine
+from .replay import compare_executions, live_simulation, recorded_replay
+from .gates import evaluate_gate
+
+log = logging.getLogger("loop")
+logging.basicConfig(level=logging.INFO, format='{"logger":"%(name)s","level":"%(levelname)s","msg":"%(message)s"}')
+
+KNOWN_EVENT_TYPES = {"execution.start", "execution.finish", "span.start", "span.finish",
+                     "model.request", "model.response", "tool.request", "tool.response",
+                     "error", "retry", "note"}
+# USD per 1M tokens (input, output) — estimates, always flagged as estimated.
+PRICING_PER_1M = {"gpt-4o-mini": (0.15, 0.60), "gpt-4o": (2.50, 10.0), "claude-3-5-sonnet": (3.0, 15.0)}
+
+
+def execution_to_dict(e: models.Execution) -> dict:
+    return {"id": e.id, "external_id": e.external_id, "project_id": e.project_id,
+            "agent_name": e.agent_name, "agent_version": e.agent_version, "model": e.model,
+            "environment_name": e.environment_name, "status": e.status,
+            "started_at": e.started_at.isoformat() if e.started_at else None,
+            "finished_at": e.finished_at.isoformat() if e.finished_at else None,
+            "duration_ms": e.duration_ms, "output": e.output, "error": e.error,
+            "input": e.input_data, "total_tokens": e.total_tokens,
+            "total_cost_usd": e.total_cost_usd, "cost_estimated": e.cost_estimated,
+            "input_hash": e.input_hash, "created_at": e.created_at.isoformat() if e.created_at else None}
+
+
+def event_to_dict(e: models.Event) -> dict:
+    return {"id": e.id, "client_event_id": e.client_event_id, "sequence_no": e.sequence_no,
+            "type": e.type, "span_id": e.span_id, "parent_span_id": e.parent_span_id,
+            "name": e.name, "payload": e.payload,
+            "created_at": e.created_at.isoformat() if e.created_at else None}
+
+
+def get_project_or_404(db: Session, project_id: str) -> models.Project:
+    p = db.query(models.Project).filter_by(id=project_id).first()
+    if not p:
+        raise HTTPException(404, detail={"error": {"code": "not_found", "message": "project not found"}})
+    return p
+
+
+def get_execution(db: Session, project_id: str, execution_id: str) -> models.Execution:
+    e = db.query(models.Execution).filter_by(id=execution_id, project_id=project_id).first()
+    if not e:
+        raise HTTPException(404, detail={"error": {"code": "not_found", "message": "execution not found"}})
+    return e
+
+
+def events_for(db: Session, execution_id: str) -> list[dict]:
+    rows = (db.query(models.Event).filter_by(execution_id=execution_id)
+            .order_by(models.Event.sequence_no).all())
+    return [event_to_dict(r) for r in rows]
+
+
+# ---------- request schemas ----------
+class BootstrapReq(BaseModel):
+    org_name: str
+    project_name: str
+    environment: str = "dev"
+    email: str = "owner@localhost"
+
+
+class ProjectReq(BaseModel):
+    name: str
+    capture_policy: str = "redacted"
+    retention_days: int = 90
+
+
+class NamedReq(BaseModel):
+    name: str
+    version: Optional[str] = None
+
+
+class ApiKeyReq(BaseModel):
+    name: str
+    role: str = "member"
+    expires_days: Optional[int] = None
+
+
+class IngestEvent(BaseModel):
+    client_event_id: str
+    sequence_no: int
+    type: str
+    span_id: Optional[str] = None
+    parent_span_id: Optional[str] = None
+    name: Optional[str] = None
+    payload: dict = Field(default_factory=dict)
+    schema_version: int = 1
+
+
+class IngestReq(BaseModel):
+    idempotency_key: Optional[str] = None
+    execution: dict
+    events: list[IngestEvent]
+
+
+class DatasetReq(BaseModel):
+    name: str
+
+
+class TestCaseIn(BaseModel):
+    case_key: str
+    input: dict = Field(default_factory=dict)
+    context: dict = Field(default_factory=dict)
+    expected: dict = Field(default_factory=dict)
+    tags: list = Field(default_factory=list)
+    criteria: dict = Field(default_factory=dict)
+
+
+class DatasetVersionReq(BaseModel):
+    cases: list[TestCaseIn]
+    provenance: dict = Field(default_factory=dict)
+
+
+class EvalRunReq(BaseModel):
+    dataset_version_id: Optional[str] = None
+    execution_ids: list[str] = Field(default_factory=list)
+    evaluators: list[dict]
+
+
+class ReplayReq(BaseModel):
+    execution_id: str
+    mode: str = "recorded"
+    config: dict = Field(default_factory=dict)
+    approved: bool = False
+
+
+class CompareReq(BaseModel):
+    baseline_execution_id: str
+    candidate_execution_id: str
+
+
+class GateReq(BaseModel):
+    config: dict
+    baseline_run_id: Optional[str] = None
+    candidate_run_id: Optional[str] = None
+
+
+class RetentionReq(BaseModel):
+    dry_run: bool = False
+
+
+def create_app(engine=None) -> FastAPI:
+    settings = get_settings()
+    if engine is None:
+        from .db import engine as default_engine
+        engine = default_engine
+    Base.metadata.create_all(bind=engine)
+    app = FastAPI(title="Loop", version="1.0.0")
+    app.state.engine = engine
+
+    def db_dep():
+        db = SessionLocal(bind=engine) if False else None
+        from sqlalchemy.orm import sessionmaker
+        s = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
+                       allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+    @app.middleware("http")
+    async def payload_limit(request: Request, call_next):
+        cl = request.headers.get("content-length")
+        if cl and int(cl) > settings.max_payload_bytes * 4:
+            return JSONResponse(status_code=413, content={"error": {"code": "payload_too_large", "message": "request body too large"}})
+        return await call_next(request)
+
+    @app.exception_handler(HTTPException)
+    async def http_exc(request: Request, exc: HTTPException):
+        detail = exc.detail if isinstance(exc.detail, dict) else {"error": {"code": "error", "message": str(exc.detail)}}
+        detail.setdefault("request_id", str(uuid.uuid4()))
+        return JSONResponse(status_code=exc.status_code, content=detail)
+
+    # ---------- health ----------
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "service": "loop", "version": "1.0.0"}
+
+    @app.get("/ready")
+    def ready(db: Session = Depends(db_dep)):
+        try:
+            db.execute(text("SELECT 1"))
+            return {"status": "ready", "database": "ok"}
+        except Exception as e:
+            return JSONResponse(status_code=503, content={"status": "not_ready", "error": str(e)})
+
+    # ---------- bootstrap ----------
+    @app.post("/v1/auth/bootstrap", status_code=201)
+    def bootstrap(req: BootstrapReq, request: Request, db: Session = Depends(db_dep)):
+        token = settings.bootstrap_token
+        existing = db.query(models.Organization).count()
+        provided = request.headers.get("x-bootstrap-token", "")
+        if existing > 0 and (not token or provided != token):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "bootstrap closed (already initialized); supply valid LOOP_BOOTSTRAP_TOKEN"}})
+        if existing == 0 and token and provided != token:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "invalid bootstrap token"}})
+        org = models.Organization(name=req.org_name)
+        db.add(org); db.flush()
+        user = models.User(org_id=org.id, email=req.email)
+        db.add(user); db.flush()
+        proj = models.Project(org_id=org.id, name=req.project_name)
+        db.add(proj); db.flush()
+        db.add(models.ProjectMember(project_id=proj.id, user_id=user.id, role="owner"))
+        db.add(models.Environment(project_id=proj.id, name=req.environment))
+        raw, h, prefix = mint_key()
+        cred = models.ApiCredential(project_id=proj.id, user_id=user.id, name="bootstrap-owner", key_hash=h, prefix=prefix, role="owner")
+        db.add(cred)
+        db.add(models.AuditLog(project_id=proj.id, actor_user_id=user.id, action="bootstrap", target=proj.id, details={}))
+        db.commit()
+        return {"organization": {"id": org.id, "name": org.name}, "user": {"id": user.id, "email": user.email},
+                "project": {"id": proj.id, "name": proj.name}, "environment": req.environment,
+                "api_key": raw, "api_key_note": "Shown once. Store it securely; only its hash is persisted."}
+
+    # ---------- projects ----------
+    @app.post("/v1/projects", status_code=201)
+    def create_project(req: ProjectReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.role not in ("owner", "admin"):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "creating projects requires owner/admin key"}})
+        if req.capture_policy not in ("full", "redacted", "metadata_only"):
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "capture_policy must be full|redacted|metadata_only"}})
+        base = db.query(models.Project).filter_by(id=cred.project_id).first()
+        proj = models.Project(org_id=base.org_id, name=req.name, capture_policy=req.capture_policy, retention_days=req.retention_days)
+        db.add(proj); db.flush()
+        db.add(models.Environment(project_id=proj.id, name="dev"))
+        db.add(models.AuditLog(project_id=proj.id, actor_user_id=cred.user_id, action="project.create", target=proj.id, details={"name": req.name}))
+        db.commit()
+        return {"id": proj.id, "name": proj.name, "capture_policy": proj.capture_policy, "retention_days": proj.retention_days,
+                "note": "Create a project-scoped key for this project via POST /v1/projects/{id}/api-keys using an owner key of your org."}
+
+    @app.get("/v1/projects")
+    def list_projects(cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        proj = db.query(models.Project).filter_by(id=cred.project_id).first()
+        return {"projects": [{"id": proj.id, "name": proj.name, "capture_policy": proj.capture_policy, "retention_days": proj.retention_days}] if proj else []}
+
+    @app.get("/v1/projects/{project_id}")
+    def get_project(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        p = get_project_or_404(db, project_id)
+        return {"id": p.id, "name": p.name, "capture_policy": p.capture_policy, "retention_days": p.retention_days, "org_id": p.org_id}
+
+    # ---------- environments & agents ----------
+    @app.post("/v1/projects/{project_id}/environments", status_code=201)
+    def create_env(project_id: str, req: NamedReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role for this project"}})
+        env = db.query(models.Environment).filter_by(project_id=project_id, name=req.name).first()
+        if not env:
+            env = models.Environment(project_id=project_id, name=req.name); db.add(env); db.commit()
+        return {"id": env.id, "name": env.name, "project_id": project_id}
+
+    @app.get("/v1/projects/{project_id}/environments")
+    def list_envs(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        return {"environments": [{"id": e.id, "name": e.name} for e in db.query(models.Environment).filter_by(project_id=project_id).all()]}
+
+    @app.post("/v1/projects/{project_id}/agents", status_code=201)
+    def create_agent(project_id: str, req: NamedReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role for this project"}})
+        ver = req.version or "1"
+        ag = db.query(models.Agent).filter_by(project_id=project_id, name=req.name, version=ver).first()
+        if not ag:
+            ag = models.Agent(project_id=project_id, name=req.name, version=ver); db.add(ag); db.commit()
+        return {"id": ag.id, "name": ag.name, "version": ag.version, "project_id": project_id}
+
+    @app.get("/v1/projects/{project_id}/agents")
+    def list_agents(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        return {"agents": [{"id": a.id, "name": a.name, "version": a.version} for a in db.query(models.Agent).filter_by(project_id=project_id).all()]}
+
+    # ---------- API keys ----------
+    @app.post("/v1/projects/{project_id}/api-keys", status_code=201)
+    def create_key(project_id: str, req: ApiKeyReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role not in ("owner", "admin"):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "requires owner/admin key for this project"}})
+        if req.role not in ("viewer", "member", "admin", "owner"):
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "invalid role"}})
+        raw, h, prefix = mint_key()
+        exp = datetime.now(timezone.utc) + timedelta(days=req.expires_days) if req.expires_days else None
+        k = models.ApiCredential(project_id=project_id, user_id=cred.user_id, name=req.name, key_hash=h, prefix=prefix, role=req.role, expires_at=exp)
+        db.add(k); audit(db, project_id, cred, "api_key.create", k.id, {"name": req.name, "role": req.role}); db.commit()
+        return {"id": k.id, "name": k.name, "role": k.role, "prefix": k.prefix, "api_key": raw, "note": "Shown once; only hash persisted."}
+
+    @app.get("/v1/projects/{project_id}/api-keys")
+    def list_keys(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role not in ("owner", "admin"):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "requires owner/admin"}})
+        return {"api_keys": [{"id": k.id, "name": k.name, "prefix": k.prefix, "role": k.role, "revoked": k.revoked_at is not None,
+                              "expires_at": k.expires_at.isoformat() if k.expires_at else None} for k in db.query(models.ApiCredential).filter_by(project_id=project_id).all()]}
+
+    @app.delete("/v1/projects/{project_id}/api-keys/{key_id}")
+    def revoke_key(project_id: str, key_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role not in ("owner", "admin"):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "requires owner/admin"}})
+        k = db.query(models.ApiCredential).filter_by(id=key_id, project_id=project_id).first()
+        if not k:
+            raise HTTPException(404, detail={"error": {"code": "not_found", "message": "key not found"}})
+        k.revoked_at = datetime.now(timezone.utc)
+        audit(db, project_id, cred, "api_key.revoke", key_id, {}); db.commit()
+        return {"revoked": True, "id": key_id}
+
+    # ---------- ingestion ----------
+    @app.post("/v1/projects/{project_id}/executions/ingest")
+    def ingest(project_id: str, req: IngestReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "ingestion requires member+ key for this project"}})
+        if len(req.events) > settings.max_batch_events:
+            raise HTTPException(413, detail={"error": {"code": "batch_too_large", "message": f"max {settings.max_batch_events} events per batch"}})
+        proj = get_project_or_404(db, project_id)
+        meta = req.execution or {}
+        external_id = meta.get("external_id") or meta.get("id")
+        if not external_id:
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "execution.external_id required"}})
+        execution = db.query(models.Execution).filter_by(project_id=project_id, external_id=str(external_id)).first()
+        if not execution:
+            execution = models.Execution(project_id=project_id, external_id=str(external_id),
+                                         agent_name=meta.get("agent_name"), agent_version=meta.get("agent_version"),
+                                         model=meta.get("model"), environment_name=meta.get("environment_name", "dev"),
+                                         status="running", started_at=datetime.now(timezone.utc))
+            try:
+                execution.input_data = redact(meta.get("input"), proj.capture_policy) if meta.get("input") is not None else None
+            except RedactionError as e:
+                raise HTTPException(422, detail={"error": {"code": "redaction_failed", "message": str(e)}})
+            if execution.input_data is not None:
+                execution.input_hash = hashlib.sha256(json.dumps(execution.input_data, sort_keys=True, default=str).encode()).hexdigest()[:16]
+            db.add(execution); db.flush()
+        accepted, deduplicated, quarantined = 0, 0, []
+        total_tokens = 0
+        batch_spans: dict[str, models.Span] = {}
+        for ev in req.events:
+            existing = db.query(models.Event).filter_by(project_id=project_id, client_event_id=ev.client_event_id).first()
+            if existing:
+                deduplicated += 1; continue
+            reason = None
+            if ev.schema_version != 1:
+                reason = f"unsupported schema_version {ev.schema_version}"
+            elif ev.type not in KNOWN_EVENT_TYPES:
+                reason = f"unknown event type {ev.type}"
+            seq_conflict = db.query(models.Event).filter_by(execution_id=execution.id, sequence_no=ev.sequence_no).first()
+            if seq_conflict and not reason:
+                reason = f"sequence_no {ev.sequence_no} already used with different client_event_id"
+            payload = None
+            if not reason:
+                try:
+                    payload = redact(ev.payload, proj.capture_policy)
+                except RedactionError as e:
+                    reason = f"redaction failed: {e}"
+            if reason:
+                db.add(models.Quarantine(project_id=project_id, client_event_id=ev.client_event_id, reason=reason, raw={"type": ev.type, "sequence_no": ev.sequence_no}))
+                quarantined.append({"client_event_id": ev.client_event_id, "reason": reason})
+                continue
+            db.add(models.Event(project_id=project_id, execution_id=execution.id, client_event_id=ev.client_event_id,
+                                sequence_no=ev.sequence_no, type=ev.type, span_id=ev.span_id, parent_span_id=ev.parent_span_id,
+                                name=ev.name, payload=payload or {}))
+            accepted += 1
+            if ev.span_id and ev.type in ("span.start", "span.finish"):
+                span = batch_spans.get(ev.span_id) or db.query(models.Span).filter_by(execution_id=execution.id, span_id=ev.span_id).first()
+                if not span:
+                    span = models.Span(execution_id=execution.id, span_id=ev.span_id, parent_span_id=ev.parent_span_id,
+                                       name=ev.name or (payload or {}).get("name"), kind=ev.type)
+                    db.add(span); db.flush()
+                    batch_spans[ev.span_id] = span
+                if ev.type == "span.finish":
+                    span.status = (payload or {}).get("status", "finished")
+            if ev.type == "model.response":
+                usage = (payload or {}).get("usage") or {}
+                if isinstance(usage, dict):
+                    total_tokens += int(usage.get("total_tokens") or 0)
+                    execution.total_tokens = (execution.total_tokens or 0) + int(usage.get("total_tokens") or 0)
+                    cost = _event_cost(execution.model, usage, payload)
+                    if cost is not None:
+                        execution.total_cost_usd = (execution.total_cost_usd or 0.0) + cost
+                        execution.cost_estimated = True
+            if ev.type == "execution.finish":
+                execution.status = (payload or {}).get("status", "finished")
+                execution.output = (payload or {}).get("output")
+                execution.error = (payload or {}).get("error")
+                if (payload or {}).get("duration_ms") is not None:
+                    execution.duration_ms = float(payload["duration_ms"])
+                execution.finished_at = datetime.now(timezone.utc)
+                if (payload or {}).get("agent_version") and not execution.agent_version:
+                    execution.agent_version = payload["agent_version"]
+            if ev.type == "error":
+                execution.error = payload
+        db.commit()
+        return {"execution_id": execution.id, "external_id": execution.external_id,
+                "accepted": accepted, "deduplicated": deduplicated, "quarantined": quarantined,
+                "acknowledged_persistence": True}
+
+    @app.get("/v1/projects/{project_id}/executions")
+    def list_executions(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep),
+                        limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
+                        status: Optional[str] = None, agent_name: Optional[str] = None):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        q = db.query(models.Execution).filter_by(project_id=project_id)
+        if status:
+            q = q.filter_by(status=status)
+        if agent_name:
+            q = q.filter_by(agent_name=agent_name)
+        total = q.count()
+        rows = q.order_by(models.Execution.created_at.desc()).offset(offset).limit(limit).all()
+        return {"executions": [execution_to_dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}
+
+    @app.get("/v1/projects/{project_id}/executions/{execution_id}")
+    def get_execution_ep(project_id: str, execution_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        e = get_execution(db, project_id, execution_id)
+        spans = db.query(models.Span).filter_by(execution_id=e.id).all()
+        d = execution_to_dict(e)
+        d["spans"] = [{"span_id": s.span_id, "parent_span_id": s.parent_span_id, "name": s.name, "kind": s.kind, "status": s.status} for s in spans]
+        d["event_count"] = db.query(models.Event).filter_by(execution_id=e.id).count()
+        return d
+
+    @app.get("/v1/projects/{project_id}/executions/{execution_id}/events")
+    def get_events(project_id: str, execution_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep),
+                   since_seq: int = Query(0, ge=0), limit: int = Query(200, ge=1, le=1000)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        get_execution(db, project_id, execution_id)
+        rows = (db.query(models.Event).filter(models.Event.execution_id == execution_id, models.Event.sequence_no >= since_seq)
+                .order_by(models.Event.sequence_no).limit(limit).all())
+        return {"events": [event_to_dict(r) for r in rows], "count": len(rows)}
+
+    # ---------- datasets ----------
+    @app.post("/v1/projects/{project_id}/datasets", status_code=201)
+    def create_dataset(project_id: str, req: DatasetReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        ds = db.query(models.Dataset).filter_by(project_id=project_id, name=req.name).first()
+        if ds and ds.deleted_at:
+            raise HTTPException(409, detail={"error": {"code": "conflict", "message": "dataset name was deleted; choose a new name"}})
+        if not ds:
+            ds = models.Dataset(project_id=project_id, name=req.name); db.add(ds); db.commit()
+        return {"id": ds.id, "name": ds.name, "project_id": project_id}
+
+    @app.get("/v1/projects/{project_id}/datasets")
+    def list_datasets(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        out = []
+        for ds in db.query(models.Dataset).filter(models.Dataset.project_id == project_id, models.Dataset.deleted_at.is_(None)).all():
+            vers = db.query(models.DatasetVersion).filter_by(dataset_id=ds.id).order_by(models.DatasetVersion.version_no.desc()).all()
+            out.append({"id": ds.id, "name": ds.name, "versions": [{"id": v.id, "version_no": v.version_no, "case_count": db.query(models.TestCase).filter_by(dataset_version_id=v.id).count()} for v in vers]})
+        return {"datasets": out}
+
+    @app.post("/v1/projects/{project_id}/datasets/{dataset_id}/versions", status_code=201)
+    def create_dataset_version(project_id: str, dataset_id: str, req: DatasetVersionReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        ds = db.query(models.Dataset).filter_by(id=dataset_id, project_id=project_id).first()
+        if not ds or ds.deleted_at:
+            raise HTTPException(404, detail={"error": {"code": "not_found", "message": "dataset not found"}})
+        if len(req.cases) > 10000:
+            raise HTTPException(413, detail={"error": {"code": "too_large", "message": "max 10000 cases per version"}})
+        prev = db.query(models.DatasetVersion).filter_by(dataset_id=dataset_id).order_by(models.DatasetVersion.version_no.desc()).first()
+        v = models.DatasetVersion(dataset_id=dataset_id, version_no=(prev.version_no + 1 if prev else 1), provenance=req.provenance)
+        db.add(v); db.flush()
+        seen = set()
+        for c in req.cases:
+            if c.case_key in seen:
+                raise HTTPException(422, detail={"error": {"code": "validation", "message": f"duplicate case_key {c.case_key}"}})
+            seen.add(c.case_key)
+            db.add(models.TestCase(dataset_version_id=v.id, case_key=c.case_key, input=c.input, context=c.context, expected=c.expected, tags=c.tags, criteria=c.criteria))
+        db.commit()
+        return {"id": v.id, "dataset_id": dataset_id, "version_no": v.version_no, "case_count": len(req.cases)}
+
+    @app.get("/v1/projects/{project_id}/datasets/{dataset_id}/versions/{version_id}")
+    def get_dataset_version(project_id: str, dataset_id: str, version_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        v = db.query(models.DatasetVersion).filter_by(id=version_id, dataset_id=dataset_id).first()
+        if not v:
+            raise HTTPException(404, detail={"error": {"code": "not_found", "message": "dataset version not found"}})
+        cases = db.query(models.TestCase).filter_by(dataset_version_id=version_id).all()
+        return {"id": v.id, "version_no": v.version_no, "provenance": v.provenance,
+                "cases": [{"id": c.id, "case_key": c.case_key, "input": c.input, "context": c.context, "expected": c.expected, "tags": c.tags, "criteria": c.criteria} for c in cases]}
+
+    @app.post("/v1/projects/{project_id}/datasets/{dataset_id}/export")
+    def export_dataset(project_id: str, dataset_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        ds = db.query(models.Dataset).filter_by(id=dataset_id, project_id=project_id).first()
+        if not ds:
+            raise HTTPException(404, detail={"error": {"code": "not_found", "message": "dataset not found"}})
+        v = db.query(models.DatasetVersion).filter_by(dataset_id=dataset_id).order_by(models.DatasetVersion.version_no.desc()).first()
+        if not v:
+            return {"dataset": ds.name, "version_no": None, "cases": []}
+        cases = db.query(models.TestCase).filter_by(dataset_version_id=v.id).all()
+        return {"dataset": ds.name, "version_no": v.version_no,
+                "cases": [{"case_key": c.case_key, "input": c.input, "context": c.context, "expected": c.expected, "tags": c.tags, "criteria": c.criteria} for c in cases]}
+
+    # ---------- evaluations ----------
+    @app.post("/v1/projects/{project_id}/evaluations/run", status_code=201)
+    def run_evaluation(project_id: str, req: EvalRunReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        for s in req.evaluators:
+            if s.get("type") not in ev_engine.KNOWN_TYPES:
+                raise HTTPException(422, detail={"error": {"code": "validation", "message": f"unknown evaluator {s.get('type')}; known: {ev_engine.KNOWN_TYPES}"}})
+        cases: list[models.TestCase] = []
+        if req.dataset_version_id:
+            cases = db.query(models.TestCase).filter_by(dataset_version_id=req.dataset_version_id).all()
+            if not cases and not req.execution_ids:
+                raise HTTPException(422, detail={"error": {"code": "validation", "message": "dataset version has no cases and no executions supplied"}})
+        executions = [get_execution(db, project_id, eid) for eid in req.execution_ids]
+        if not executions:
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "execution_ids required (Loop evaluates recorded executions; live agent runs are ingested via SDK first)"}})
+        run = models.EvaluationRun(project_id=project_id, dataset_version_id=req.dataset_version_id, evaluators=req.evaluators, status="completed")
+        db.add(run); db.flush()
+        results, passed_n, determined_n = [], 0, 0
+        for ex in executions:
+            exd = execution_to_dict(ex)
+            evs = events_for(db, ex.id)
+            case = _match_case(cases, ex)
+            expected = (case.expected if case else {}) or {}
+            for spec in req.evaluators:
+                r = ev_engine.evaluate_one(spec, exd, evs, expected)
+                if r["passed"] is True:
+                    passed_n += 1; determined_n += 1
+                elif r["passed"] is False:
+                    determined_n += 1
+                rec = models.EvaluationResult(run_id=run.id, execution_id=ex.id,
+                        test_case_id=case.id if case else None, evaluator_type=r["evaluator_type"],
+                        evaluator_version=r["evaluator_version"], passed=r["passed"], score=r["score"],
+                        details=r["details"], input_hash=ev_engine.input_hash(exd, expected))
+                db.add(rec)
+                results.append({"execution_id": ex.id, "test_case_id": case.id if case else None, **r})
+        errors = sum(1 for e in executions if e.status == "error")
+        lat = [e.duration_ms for e in executions if e.duration_ms is not None]
+        costs = [e.total_cost_usd for e in executions if e.total_cost_usd is not None]
+        metrics = {"sample_count": len(executions), "result_count": len(results),
+                   "deterministic_pass_rate": (passed_n / determined_n if determined_n else None),
+                   "determined_count": determined_n, "passed_count": passed_n,
+                   "error_rate": (errors / len(executions) if executions else None),
+                   "avg_latency_ms": (sum(lat) / len(lat) if lat else None),
+                   "total_cost_usd": (sum(costs) if len(costs) == len(executions) and executions else None),
+                   "cost_partial": bool(costs and len(costs) != len(executions)),
+                   "evaluators_run": [s["type"] for s in req.evaluators]}
+        run.metrics = metrics
+        audit(db, project_id, cred, "evaluation.run", run.id, {"metrics": metrics})
+        db.commit()
+        return {"id": run.id, "status": run.status, "metrics": metrics, "results": results}
+
+    @app.get("/v1/projects/{project_id}/evaluations")
+    def list_evaluations(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep), limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        rows = db.query(models.EvaluationRun).filter_by(project_id=project_id).order_by(models.EvaluationRun.created_at.desc()).offset(offset).limit(limit).all()
+        return {"evaluation_runs": [{"id": r.id, "status": r.status, "metrics": r.metrics, "evaluators": r.evaluators,
+                                      "dataset_version_id": r.dataset_version_id, "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]}
+
+    @app.get("/v1/projects/{project_id}/evaluations/{run_id}")
+    def get_evaluation(project_id: str, run_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        run = db.query(models.EvaluationRun).filter_by(id=run_id, project_id=project_id).first()
+        if not run:
+            raise HTTPException(404, detail={"error": {"code": "not_found", "message": "evaluation run not found"}})
+        res = db.query(models.EvaluationResult).filter_by(run_id=run_id).all()
+        return {"id": run.id, "status": run.status, "metrics": run.metrics, "evaluators": run.evaluators,
+                "results": [{"execution_id": r.execution_id, "test_case_id": r.test_case_id, "evaluator_type": r.evaluator_type,
+                             "evaluator_version": r.evaluator_version, "passed": r.passed, "score": r.score, "details": r.details, "input_hash": r.input_hash} for r in res]}
+
+    # ---------- replay ----------
+    @app.post("/v1/projects/{project_id}/replays", status_code=201)
+    def create_replay(project_id: str, req: ReplayReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        ex = get_execution(db, project_id, req.execution_id)
+        evs = events_for(db, ex.id)
+        if req.mode == "recorded":
+            result = recorded_replay(evs)
+        elif req.mode == "live":
+            if not req.approved:
+                raise HTTPException(403, detail={"error": {"code": "approval_required", "message": "live replay requires approved=true (explicit acknowledgement). Tools are mocked unless allowlisted."}})
+            result = live_simulation(evs, req.config)
+        else:
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "mode must be recorded|live"}})
+        run = models.ReplayRun(project_id=project_id, execution_id=ex.id, mode=req.mode, status="completed", config=req.config, result=result)
+        db.add(run); audit(db, project_id, cred, "replay.create", run.id, {"mode": req.mode, "execution_id": ex.id}); db.commit()
+        return {"id": run.id, "mode": req.mode, "execution_id": ex.id, "status": run.status, "result": result}
+
+    @app.get("/v1/projects/{project_id}/replays")
+    def list_replays(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep), limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        rows = db.query(models.ReplayRun).filter_by(project_id=project_id).order_by(models.ReplayRun.created_at.desc()).offset(offset).limit(limit).all()
+        return {"replays": [{"id": r.id, "execution_id": r.execution_id, "mode": r.mode, "status": r.status, "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]}
+
+    @app.get("/v1/projects/{project_id}/replays/{replay_id}")
+    def get_replay(project_id: str, replay_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "key not scoped to this project"}})
+        r = db.query(models.ReplayRun).filter_by(id=replay_id, project_id=project_id).first()
+        if not r:
+            raise HTTPException(404, detail={"error": {"code": "not_found", "message": "replay not found"}})
+        return {"id": r.id, "execution_id": r.execution_id, "mode": r.mode, "status": r.status, "config": r.config, "result": r.result}
+
+    # ---------- compare & gates ----------
+    @app.post("/v1/projects/{project_id}/compare", status_code=201)
+    def compare(project_id: str, req: CompareReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        b = get_execution(db, project_id, req.baseline_execution_id)
+        c = get_execution(db, project_id, req.candidate_execution_id)
+        diff = compare_executions(execution_to_dict(b), execution_to_dict(c), events_for(db, b.id), events_for(db, c.id))
+        comp = models.Comparison(project_id=project_id, baseline_execution_id=b.id, candidate_execution_id=c.id, diff=diff)
+        db.add(comp); db.commit()
+        return {"id": comp.id, "diff": diff}
+
+    @app.post("/v1/projects/{project_id}/gates/run")
+    def run_gate(project_id: str, req: GateReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role == "viewer":
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "insufficient role"}})
+        cand = db.query(models.EvaluationRun).filter_by(id=req.candidate_run_id, project_id=project_id).first() if req.candidate_run_id else None
+        base = db.query(models.EvaluationRun).filter_by(id=req.baseline_run_id, project_id=project_id).first() if req.baseline_run_id else None
+        out = evaluate_gate(req.config, {"id": cand.id, "metrics": cand.metrics} if cand else None,
+                            {"id": base.id, "metrics": base.metrics} if base else None)
+        return out
+
+    # ---------- retention & audit ----------
+    @app.post("/v1/projects/{project_id}/retention/run")
+    def run_retention(project_id: str, req: RetentionReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role not in ("owner", "admin"):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "retention requires owner/admin"}})
+        proj = get_project_or_404(db, project_id)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=proj.retention_days)
+        rows = db.query(models.Execution).filter(models.Execution.project_id == project_id, models.Execution.created_at < cutoff).all()
+        ids = [r.id for r in rows]
+        if not req.dry_run:
+            for eid in ids:
+                db.query(models.Event).filter_by(execution_id=eid).delete()
+                db.query(models.Span).filter_by(execution_id=eid).delete()
+                db.query(models.Execution).filter_by(id=eid).delete()
+            audit(db, project_id, cred, "retention.run", project_id, {"deleted": len(ids), "cutoff": cutoff.isoformat()})
+            db.commit()
+        return {"dry_run": req.dry_run, "would_delete_or_deleted": len(ids), "cutoff": cutoff.isoformat(), "retention_days": proj.retention_days}
+
+    @app.get("/v1/projects/{project_id}/audit")
+    def get_audit(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep), limit: int = Query(100, ge=1, le=500)):
+        if cred.project_id != project_id or cred.role not in ("owner", "admin"):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "audit requires owner/admin"}})
+        rows = db.query(models.AuditLog).filter_by(project_id=project_id).order_by(models.AuditLog.created_at.desc()).limit(limit).all()
+        return {"audit": [{"id": a.id, "action": a.action, "target": a.target, "details": a.details, "created_at": a.created_at.isoformat() if a.created_at else None} for a in rows]}
+
+    return app
+
+
+def _event_cost(model: str | None, usage: dict, payload: dict):
+    if isinstance(payload.get("cost_usd"), (int, float)):
+        return float(payload["cost_usd"])
+    if model in PRICING_PER_1M:
+        pin, pout = PRICING_PER_1M[model]
+        return (int(usage.get("prompt_tokens") or 0) * pin + int(usage.get("completion_tokens") or 0) * pout) / 1_000_000
+    return None
+
+
+def _match_case(cases, execution):
+    if not cases:
+        return None
+    ext = execution.external_id or ""
+    for c in cases:
+        inp = c.input or {}
+        if str(inp.get("execution_external_id", "")) == ext or c.case_key == ext:
+            return c
+    if len(cases) == 1:
+        return cases[0]
+    return None
+
+
+app = create_app()

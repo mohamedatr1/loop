@@ -1,0 +1,17 @@
+{
+  "name": "support-regression-suite",
+  "cases": [
+    {
+      "case_key": "refund-happy-path",
+      "input": { "execution_external_id": "e2e-good", "prompt": "Where is my refund?" },
+      "expected": { "output": "refund issued", "required_tool": "refund_lookup" },
+      "tags": ["payments", "happy-path"]
+    },
+    {
+      "case_key": "greeting-exact",
+      "input": { "execution_external_id": "exec-a" },
+      "expected": { "output": "hello world" },
+      "tags": ["smoke"]
+    }
+  ]
+}

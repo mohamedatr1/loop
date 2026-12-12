@@ -1,0 +1,49 @@
+# LOOP — AI Agent Testing, Replay & Reliability Platform
+
+Record → Inspect → Reproduce → Evaluate → Compare → Gate.
+
+Loop turns real AI-agent execution failures into reproducible, versioned
+regression tests and CI quality gates. Provider-neutral core; Python SDK;
+FastAPI backend; Next.js operations UI; CLI for CI.
+
+## Quick start (local, no Docker)
+
+```powershell
+cd D:\loop
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r backend\requirements.txt
+pip install -e sdk
+$env:DATABASE_URL = "sqlite:///./loop.db"
+python -m uvicorn app.main:app --app-dir backend --reload --port 8000
+```
+
+Bootstrap (creates org / user / project / API key, prints the key once):
+
+```powershell
+Invoke-RestMethod -Method Post http://localhost:8000/v1/auth/bootstrap -ContentType application/json -Body '{"org_name":"Acme","project_name":"support-agent","environment":"dev"}'
+```
+
+Record an execution with the SDK:
+
+```python
+from loop_sdk import LoopClient
+c = LoopClient(base_url="http://localhost:8000", api_key="lp_...", project_id="...")
+with c.execution("support-flow", model="gpt-4o-mini") as ex:
+    with ex.span("answer") as s:
+        s.record_model_request(...)
+        s.record_tool_call(...)
+c.flush()
+```
+
+Run the test suite: `pytest backend/tests sdk/tests -q`
+Frontend: `cd frontend; npm install; npm run dev` (set `NEXT_PUBLIC_API_BASE`).
+
+Docker (production-shaped): `docker compose up --build` — see OPERATIONS.md.
+
+## Status
+
+Truthful implementation status is tracked in PROJECT_PLAN.md and the final
+engineering report (REPORT.md)._loop never fabricates evaluation scores:
+every metric is computed from persisted events by the evaluator named in the
+result, with denominators and missing-data flags preserved.
