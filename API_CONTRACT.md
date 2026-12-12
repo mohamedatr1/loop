@@ -26,6 +26,9 @@ Auth: `Authorization: Bearer lp_...` (or X-API-Key). Errors:
 - DELETE /projects/{id} (owner key) -> cascaded deletion with counts
 - POST /projects/{id}/retention/run {dry_run}
 - GET /projects/{id}/audit
+- POST /auth/register {email,password,org_name,project_name} -> {api_key(once), project} (requires LOOP_ALLOW_REGISTRATION=true)
+- POST /auth/login {email,password} -> {api_key(30d), project_id, role}
+- PUT /projects/{id}/webhook {url,secret,events} ; POST /projects/{id}/webhook/test (HMAC-signed; gate.completed fired on gate runs)
 
 Event schema (schema_version=1): {client_event_id, sequence_no, type,
 span_id, parent_span_id?, timestamp, name?, payload}. Types: execution.start,

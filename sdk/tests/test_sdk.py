@@ -2,7 +2,7 @@ import json, sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import httpx
 import pytest
-from loop_sdk import LoopClient, ToolBlocked, run_guarded, GuardedTools, FakeProvider, OpenAICompatibleProvider, LoopDeliveryError
+from loop_sdk import LoopClient, ToolBlocked, run_guarded, GuardedTools, FakeProvider, OpenAICompatibleProvider, AnthropicProvider, LoopDeliveryError
 
 
 def ok_transport(captured):
@@ -103,6 +103,31 @@ def test_openai_compatible_contract():
     assert out["tool_calls"][0]["name"] == "search"
     assert out["tool_calls"][0]["arguments"] == {"q": "hi"}
     assert out["usage"]["total_tokens"] == 7
+
+
+def test_anthropic_contract():
+    def handler(request: httpx.Request):
+        assert request.url.path.endswith("/messages")
+        assert request.headers.get("x-api-key") == "test-key"
+        assert request.headers.get("anthropic-version") == "2023-06-01"
+        body = json.loads(request.content)
+        assert body["system"] == "Be brief."
+        assert body["tools"][0]["name"] == "search"
+        assert body["tools"][0]["input_schema"]["type"] == "object"
+        return httpx.Response(200, json={
+            "model": "claude-sonnet-4-5",
+            "content": [
+                {"type": "text", "text": "checking"},
+                {"type": "tool_use", "id": "toolu_1", "name": "search", "input": {"q": "hi"}},
+            ],
+            "usage": {"input_tokens": 14, "output_tokens": 8}})
+    prov = AnthropicProvider("test-key", "claude-sonnet-4-5", transport=httpx.MockTransport(handler))
+    out = prov.complete(
+        [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "search hi"}],
+        tools=[{"type": "function", "function": {"name": "search", "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}}}])
+    assert out["content"] == "checking"
+    assert out["tool_calls"] == [{"id": "toolu_1", "name": "search", "arguments": {"q": "hi"}}]
+    assert out["usage"] == {"prompt_tokens": 14, "completion_tokens": 8, "total_tokens": 22}
 
 
 def test_extra_headers_sent():

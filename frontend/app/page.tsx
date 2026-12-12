@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, apiPublic, getKey, getProject, setCreds } from "../lib/api";
+import { api, apiPublic, getKey, getProject, postPublic, setCreds } from "../lib/api";
 
 export default function Overview() {
   const [health, setHealth] = useState<any>(null);
@@ -9,6 +9,11 @@ export default function Overview() {
   const [err, setErr] = useState("");
   const [key, setKey] = useState("");
   const [proj, setProj] = useState("");
+  const [mode, setMode] = useState<"key" | "login" | "register">("key");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [orgName, setOrgName] = useState("");
+  const [projName, setProjName] = useState("");
 
   async function load() {
     try {
@@ -51,22 +56,62 @@ export default function Overview() {
       </div>
 
       <section className="section">
-        <div className="section-head"><div><div className="section-title">Connection</div><div className="section-desc">Project-scoped API key. Stored only in this browser.</div></div></div>
-        <div className="box box-pad">
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="k">API key</label>
-              <input id="k" className="mono" value={key} onChange={(e) => setKey(e.target.value)} placeholder="lp_…" autoComplete="off" spellCheck={false} />
-            </div>
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label htmlFor="p">Project ID</label>
-              <input id="p" className="mono" value={proj} onChange={(e) => setProj(e.target.value)} placeholder="Project UUID from bootstrap" spellCheck={false} />
-            </div>
+        <div className="section-head"><div><div className="section-title">Connection</div><div className="section-desc">Connect with an API key, or sign in with your account. Credentials are stored only in this browser.</div></div></div>
+        <div className="box box-pad" style={{ maxWidth: 860 }}>
+          <div className="row" style={{ marginBottom: 16 }} role="tablist" aria-label="Connection method">
+            <button className={`btn sm ${mode === "key" ? "" : "secondary"}`} onClick={() => setMode("key")}>API key</button>
+            <button className={`btn sm ${mode === "login" ? "" : "secondary"}`} onClick={() => setMode("login")}>Sign in</button>
+            <button className={`btn sm ${mode === "register" ? "" : "secondary"}`} onClick={() => setMode("register")}>Create account</button>
           </div>
-          <div className="row" style={{ marginTop: 14 }}>
-            <button className="btn" onClick={() => { setCreds(key.trim(), proj.trim()); load(); }}>Connect</button>
-            <span className="small muted">First run: POST <code>/v1/auth/bootstrap</code> returns a project and owner key.</span>
-          </div>
+
+          {mode === "key" && (<>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="k">API key</label>
+                <input id="k" className="mono" value={key} onChange={(e) => setKey(e.target.value)} placeholder="lp_…" autoComplete="off" spellCheck={false} />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label htmlFor="p">Project ID</label>
+                <input id="p" className="mono" value={proj} onChange={(e) => setProj(e.target.value)} placeholder="Project UUID" spellCheck={false} />
+              </div>
+            </div>
+            <div className="row" style={{ marginTop: 14 }}>
+              <button className="btn" onClick={() => { setCreds(key.trim(), proj.trim()); load(); }}>Connect</button>
+              <span className="small muted">First run: POST <code>/v1/auth/bootstrap</code>, or create an account.</span>
+            </div>
+          </>)}
+
+          {mode === "login" && (<>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <div className="field" style={{ marginBottom: 0 }}><label htmlFor="le">Email</label><input id="le" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></div>
+              <div className="field" style={{ marginBottom: 0 }}><label htmlFor="lp">Password</label><input id="lp" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></div>
+            </div>
+            <div className="row" style={{ marginTop: 14 }}>
+              <button className="btn" onClick={async () => {
+                try { const d = await postPublic("/v1/auth/login", { email, password }); setCreds(d.api_key, d.project_id); setErr(""); load(); }
+                catch (e: any) { setErr(String(e.message || e)); }
+              }}>Sign in</button>
+              <span className="small muted">Mints a 30-day project key for your account.</span>
+            </div>
+          </>)}
+
+          {mode === "register" && (<>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <div className="field" style={{ marginBottom: 0 }}><label htmlFor="re">Email</label><input id="re" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></div>
+              <div className="field" style={{ marginBottom: 0 }}><label htmlFor="rp">Password (8+ characters)</label><input id="rp" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></div>
+              <div className="field" style={{ marginBottom: 0 }}><label htmlFor="ro">Organization name</label><input id="ro" value={orgName} onChange={(e) => setOrgName(e.target.value)} placeholder="Acme Inc" /></div>
+              <div className="field" style={{ marginBottom: 0 }}><label htmlFor="rpn">First project name</label><input id="rpn" value={projName} onChange={(e) => setProjName(e.target.value)} placeholder="support-agent" /></div>
+            </div>
+            <div className="row" style={{ marginTop: 14 }}>
+              <button className="btn" onClick={async () => {
+                try {
+                  const d = await postPublic("/v1/auth/register", { email, password, org_name: orgName || "My Organization", project_name: projName || "my-agent-project" });
+                  setCreds(d.api_key, d.project.id); setErr(""); load();
+                } catch (e: any) { setErr(String(e.message || e)); }
+              }}>Create account & project</button>
+              <span className="small muted">Requires LOOP_ALLOW_REGISTRATION=true on the server.</span>
+            </div>
+          </>)}
         </div>
       </section>
 

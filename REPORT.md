@@ -67,9 +67,13 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **34 passed** (SQLite).
-- `python scripts/run_postgres_tests.py` → **34 passed** on real PostgreSQL
-  16.2 (pgserver cluster, `postgresql+psycopg://` via `LOOP_TEST_DATABASE_URL`).
+- `python -m pytest backend/tests sdk/tests -q` → **41 passed** (SQLite).
+- `python scripts/run_postgres_tests.py` → **41 passed** on real PostgreSQL
+  16.2 (pgserver cluster, no Docker).
+- `npm test` in `sdk-ts/` → **5 passed** (node:test, TypeScript SDK).
+- Live verification after final restart: register 201 / wrong-password 401 /
+  login 200, webhook configure+test, security headers present, all 8 frontend
+  routes 200, real-provider E2E re-run exit 0.
 - `npm run build` (frontend) → success, 11 routes.
 - Alembic `upgrade head` verified on fresh DB.
 - Backup/restore: logical dump → restore into fresh DB → verified via real
@@ -122,6 +126,11 @@ hidden — route indeterminate results to human review in your workflow.
 | Retention + project deletion cascade | VERIFIED |
 | Human review of evaluation results | VERIFIED |
 | Backup/restore (logical, both DB engines) | VERIFIED |
+| Accounts: register/login (PBKDF2, rate-limited), dashboard sign-in UI | VERIFIED |
+| Signed webhooks on gate completion (HMAC, Slack-compatible) | VERIFIED |
+| Anthropic Messages adapter (contract-tested) + OpenAI chat/responses styles | VERIFIED (live completion verified via OpenCode Go gateway) |
+| TypeScript SDK (sdk-ts: queue/retry/strict semantics, node:test 5/5) | VERIFIED |
+| Security headers middleware | VERIFIED |
 | Payload offload (local FS) transparency | VERIFIED (S3 backend implemented, untested without bucket/boto3) |
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |

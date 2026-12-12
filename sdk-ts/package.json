@@ -1,0 +1,16 @@
+{
+  "name": "loop-sdk",
+  "version": "1.0.0",
+  "description": "Loop TypeScript SDK — record AI agent executions for testing, replay, and quality gates.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc && node --test test/client.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0",
+    "@types/node": "^20.0.0"
+  },
+  "engines": { "node": ">=18" }
+}

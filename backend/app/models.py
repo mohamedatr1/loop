@@ -25,7 +25,8 @@ class User(Base):
     __tablename__ = "users"
     id = Column(String, primary_key=True, default=uid)
     org_id = Column(String, ForeignKey("organizations.id"), nullable=False)
-    email = Column(String, nullable=False, default="owner@localhost")
+    email = Column(String, nullable=False, default="owner@localhost", index=True)
+    password_hash = Column(String, nullable=True)  # pbkdf2-sha256, set when account registers with a password
     created_at = Column(DateTime(timezone=True), default=now)
 
 
@@ -36,6 +37,9 @@ class Project(Base):
     name = Column(String, nullable=False)
     capture_policy = Column(String, nullable=False, default="redacted")  # full|redacted|metadata_only
     retention_days = Column(Integer, nullable=False, default=90)
+    webhook_url = Column(String, nullable=True)
+    webhook_secret = Column(String, nullable=True)
+    webhook_events = Column(JSON, nullable=False, default=list)  # e.g. ["gate.completed"]
     created_at = Column(DateTime(timezone=True), default=now)
 
 

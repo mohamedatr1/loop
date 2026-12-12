@@ -1,0 +1,29 @@
+# Example: gate your agent in GitHub Actions with Loop.
+# Copy into your repo as .github/workflows/loop-gate.yml and set repo secrets:
+#   LOOP_BASE_URL, LOOP_API_KEY, LOOP_PROJECT_ID
+# Your job must first record executions (SDK) and create an evaluation run,
+# then this gate step fails the build unless the configured checks pass.
+name: loop-quality-gate
+on: [push, pull_request]
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install loop-sdk
+      - name: Record + evaluate candidate (your agent code here)
+        env:
+          LOOP_BASE_URL: ${{ secrets.LOOP_BASE_URL }}
+          LOOP_API_KEY: ${{ secrets.LOOP_API_KEY }}
+          LOOP_PROJECT_ID: ${{ secrets.LOOP_PROJECT_ID }}
+        run: python your_agent_eval.py   # must print/record a candidate run id
+      - name: Enforce quality gate
+        env:
+          LOOP_BASE_URL: ${{ secrets.LOOP_BASE_URL }}
+          LOOP_API_KEY: ${{ secrets.LOOP_API_KEY }}
+          LOOP_PROJECT_ID: ${{ secrets.LOOP_PROJECT_ID }}
+        run: |
+          pip install loop-backend
+          loop gate run --config loop-gate.yaml --candidate-run "$CANDIDATE_RUN_ID" --baseline-run "$BASELINE_RUN_ID"

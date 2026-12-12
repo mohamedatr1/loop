@@ -37,6 +37,13 @@ generic observability dashboard.
 - **AuthN/AuthZ:** API keys `lp_…`, SHA-256 hashed at rest, shown once,
   revocable, expirable; project-scoped roles `viewer/member/admin/owner`;
   bootstrap-token-gated first-run setup; DB-backed rate limiting.
+  **Accounts:** email/password registration + login (PBKDF2-HMAC-SHA256,
+  rate-limited, off unless `LOOP_ALLOW_REGISTRATION=true`) with sign-in UI
+  in the dashboard; login mints a normal 30-day project key.
+- **Webhooks:** per-project signed notifications (HMAC-SHA256
+  `X-Loop-Signature`, Slack-compatible payloads) on gate completion, with
+  test-ping endpoint; failures never affect gate outcomes.
+- **Security headers:** nosniff, frame denial, referrer policy, restrictive CSP on every response.
 - **Ingestion:** batched, idempotent (`client_event_id` unique per project),
   per-execution `sequence_no` ordering (DB unique constraint), quarantine for
   unknown event types/schema versions/sequence conflicts/redaction failures,
@@ -106,8 +113,10 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 
 | Command | Result |
 |---|---|
-| `python -m pytest backend/tests sdk/tests -q` | **34 passed** (SQLite) |
-| `python scripts/run_postgres_tests.py` | **34 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
+| `python -m pytest backend/tests sdk/tests -q` | **41 passed** (SQLite) |
+| `python scripts/run_postgres_tests.py` | **41 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
+| `npm test` in `sdk-ts/` | **5 passed** (TypeScript SDK: delivery, strict/best-effort, queue bounds) |
+| Live dashboard check | Register 201 · login 200/401 · webhook signed · security headers · all routes 200 |
 | `npm run build` (frontend) | Success — 11 routes |
 | `alembic upgrade head` | `0001 (head)` on fresh DB |
 | `python scripts/seed_demo.py` | 4 executions recorded (incl. seeded error), dataset v1, pass rate 1.0 (2/2 determined... see metrics), recorded replay 8 events, gate passed |

@@ -15,6 +15,25 @@ def hash_key(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def hash_password(password: str) -> str:
+    import base64, os
+    salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 200_000)
+    return f"pbkdf2_sha256$200000${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    import base64, hmac
+    if not stored:
+        return False
+    try:
+        _, iters, salt_b64, hash_b64 = stored.split("$")
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode(), base64.b64decode(salt_b64), int(iters))
+        return hmac.compare_digest(base64.b64encode(dk).decode(), hash_b64)
+    except Exception:
+        return False
+
+
 def mint_key() -> tuple[str, str, str]:
     raw = "lp_" + secrets.token_urlsafe(32)
     return raw, hash_key(raw), raw[:11]
@@ -57,7 +76,7 @@ def get_credential(request: Request, authorization: str | None = Header(None), x
     cred = db.query(models.ApiCredential).filter_by(key_hash=hash_key(raw)).first()
     if not cred or cred.revoked_at is not None:
         raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid or revoked API key"}})
-    if cred.expires_at and cred.expires_at < datetime.now(timezone.utc):
+    if cred.expires_at and (cred.expires_at if cred.expires_at.tzinfo else cred.expires_at.replace(tzinfo=timezone.utc)) < datetime.now(timezone.utc):
         raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key expired"}})
     _s = get_settings()
     check_rate(cred.id, _s.rate_limit_per_minute, db=db, backend=_s.rate_limit_backend)

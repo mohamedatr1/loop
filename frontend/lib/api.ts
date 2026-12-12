@@ -29,3 +29,16 @@ export async function apiPublic(path: string): Promise<any> {
   const r = await fetch(`${BASE}${path}`);
   return r.json();
 }
+
+export async function postPublic(path: string, body: unknown): Promise<any> {
+  const r = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await r.text();
+  let data: any = {};
+  try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  if (!r.ok) throw new Error(data?.error?.message || `HTTP ${r.status}`);
+  return data;
+}

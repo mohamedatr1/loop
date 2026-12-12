@@ -115,3 +115,70 @@ class OpenAICompatibleProvider:
                  "total_tokens": usage_in.get("total_tokens")}
         return {"model": data.get("model", self.model), "content": "".join(content_parts) or data.get("output_text"),
                 "tool_calls": tool_calls, "usage": usage}
+
+
+class AnthropicProvider:
+    """Anthropic Messages API adapter (/v1/messages).
+
+    Normalizes to the same return shape as OpenAICompatibleProvider:
+    {"model", "content", "tool_calls":[{"id","name","arguments"}], "usage"}.
+    Chat-style tool definitions are converted to Anthropic tool_use schema;
+    tool results come back as user tool_result blocks on the next turn.
+    Only text + tool_use content blocks are supported.
+    """
+
+    def __init__(self, api_key: str, model: str, *, base_url: str = "https://api.anthropic.com/v1",
+                 transport: httpx.BaseTransport | None = None, timeout: float = 60.0, max_tokens: int = 2048):
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self._transport = transport
+        self.timeout = timeout
+        self.max_tokens = max_tokens
+
+    def complete(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+        system_parts, conv = [], []
+        pending_results: list[dict] = []
+        for m in messages:
+            role = m.get("role", "user")
+            if role == "system":
+                system_parts.append(m.get("content") or "")
+            elif role == "tool":
+                pending_results.append({"type": "tool_result", "tool_use_id": m.get("tool_call_id") or "tool_1",
+                                        "content": m.get("content") or ""})
+            elif role == "assistant" and m.get("tool_calls"):
+                blocks_debug = [{"type": "tool_use", "id": tc.get("id") or "tool_1", "name": tc.get("name"),
+                                 "input": tc.get("arguments") or {}} for tc in m["tool_calls"]]
+                conv.append({"role": "assistant", "content": blocks_debug})
+            else:
+                if pending_results:
+                    conv.append({"role": "user", "content": pending_results})
+                    pending_results = []
+                conv.append({"role": "assistant" if role == "assistant" else "user", "content": m.get("content") or ""})
+        if pending_results:
+            conv.append({"role": "user", "content": pending_results})
+        body: dict[str, Any] = {"model": self.model, "max_tokens": self.max_tokens, "messages": conv}
+        if system_parts:
+            body["system"] = "\n".join(system_parts)
+        if tools:
+            body["tools"] = [{"name": (t.get("function") or t).get("name"),
+                              "description": (t.get("function") or t).get("description", ""),
+                              "input_schema": ((t.get("function") or t).get("parameters") or {"type": "object", "properties": {}})}
+                             for t in tools]
+        with httpx.Client(timeout=self.timeout, transport=self._transport) as c:
+            r = c.post(f"{self.base_url}/messages", json=body,
+                       headers={"x-api-key": self.api_key, "anthropic-version": "2023-06-01",
+                                "content-type": "application/json"})
+            r.raise_for_status()
+            data = r.json()
+        text_parts, tool_calls = [], []
+        for block in data.get("content") or []:
+            if block.get("type") == "text":
+                text_parts.append(block.get("text") or "")
+            elif block.get("type") == "tool_use":
+                tool_calls.append({"id": block.get("id"), "name": block.get("name"), "arguments": block.get("input") or {}})
+        usage_in = data.get("usage") or {}
+        usage = {"prompt_tokens": usage_in.get("input_tokens"), "completion_tokens": usage_in.get("output_tokens"),
+                 "total_tokens": (usage_in.get("input_tokens") or 0) + (usage_in.get("output_tokens") or 0)}
+        return {"model": data.get("model", self.model), "content": "".join(text_parts) or None,
+                "tool_calls": tool_calls, "usage": usage}

@@ -1,0 +1,20 @@
+# Caddy reverse proxy with automatic HTTPS — copy to /etc/caddy/Caddyfile and
+# replace YOUR_DOMAIN. Caddy obtains/renews certificates automatically.
+YOUR_DOMAIN {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	log {
+		output file /var/log/caddy/loop.log
+	}
+}

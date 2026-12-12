@@ -17,4 +17,11 @@ or per-evaluator config in the eval run; results carry full provenance.
 Retention: run per-project retention endpoint or CLI `loop retention run`.
 Rollback: previous image + DB snapshot; migrations are additive-first.
 Upgrade: pull, migrate, restart — verify /ready + smoke E2E.
-Vercel CLI note: not required for this stack; deploy API as a container/VM.
+Reverse proxy: copy deploy/Caddyfile.example (automatic HTTPS) or
+deploy/nginx.conf.example (certbot) and set your domain. Production env:
+copy .env.production.example to .env, generate the two CHANGE_ME secrets
+with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+Accounts: registration is off unless LOOP_ALLOW_REGISTRATION=true.
+Webhooks: PUT /v1/projects/{id}/webhook {url, secret, events:["gate.completed"]}
+— deliveries are HMAC-SHA256 signed (X-Loop-Signature) and Slack-compatible.
+Scheduled backup: scripts/backup.sh (cron) or scripts/backup.ps1 (Task Scheduler).

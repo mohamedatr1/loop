@@ -1,5 +1,5 @@
 from __future__ import annotations
-import hashlib, json, logging, uuid
+import hashlib, hmac, json, logging, uuid
 from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 
@@ -14,7 +14,7 @@ from . import models
 from .config import get_settings
 from .db import Base, SessionLocal, get_db, make_engine
 from .redaction import RedactionError, redact
-from .security import audit, get_credential, hash_key, mint_key, require_project
+from .security import audit, check_rate, get_credential, hash_key, hash_password, mint_key, require_project, verify_password
 from . import evaluators as ev_engine
 from .replay import compare_executions, live_simulation, recorded_replay
 from .gates import evaluate_gate
@@ -171,6 +171,25 @@ class ReviewReq(BaseModel):
     note: str = ""
 
 
+class RegisterReq(BaseModel):
+    email: str
+    password: str
+    org_name: str = "My Organization"
+    project_name: str = "my-agent-project"
+    environment: str = "dev"
+
+
+class LoginReq(BaseModel):
+    email: str
+    password: str
+
+
+class WebhookReq(BaseModel):
+    url: str
+    secret: Optional[str] = None
+    events: list = Field(default_factory=list)
+
+
 def create_app(engine=None) -> FastAPI:
     settings = get_settings()
     if engine is None:
@@ -181,6 +200,7 @@ def create_app(engine=None) -> FastAPI:
     app.state.engine = engine
     app.state.storage = make_storage(settings)
     app.state.judge_transport = None  # injectable in tests; None = real HTTP
+    app.state.webhook_transport = None  # injectable in tests; None = real HTTP
 
     def db_dep():
         db = SessionLocal(bind=engine) if False else None
@@ -232,6 +252,36 @@ def create_app(engine=None) -> FastAPI:
 
     app.add_middleware(_BodyLimit)
 
+    class _SecurityHeaders:
+        def __init__(self, asgi_app):
+            self.asgi_app = asgi_app
+
+        async def __call__(self, scope, receive, send):
+            if scope.get("type") != "http":
+                await self.asgi_app(scope, receive, send)
+                return
+
+            async def send_with_headers(message):
+                if message.get("type") == "http.response.start":
+                    headers = dict(message.get("headers") or [])
+                    def _has(name: bytes) -> bool:
+                        return name in headers
+                    extra = [
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"x-frame-options", b"DENY"),
+                        (b"referrer-policy", b"no-referrer"),
+                        (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'"),
+                    ]
+                    for k, v in extra:
+                        if not _has(k):
+                            headers[k] = v
+                    message = {**message, "headers": list(headers.items())}
+                await send(message)
+
+            await self.asgi_app(scope, receive, send_with_headers)
+
+    app.add_middleware(_SecurityHeaders)
+
     @app.exception_handler(HTTPException)
     async def http_exc(request: Request, exc: HTTPException):
         detail = exc.detail if isinstance(exc.detail, dict) else {"error": {"code": "error", "message": str(exc.detail)}}
@@ -277,6 +327,48 @@ def create_app(engine=None) -> FastAPI:
         return {"organization": {"id": org.id, "name": org.name}, "user": {"id": user.id, "email": user.email},
                 "project": {"id": proj.id, "name": proj.name}, "environment": req.environment,
                 "api_key": raw, "api_key_note": "Shown once. Store it securely; only its hash is persisted."}
+
+    # ---------- accounts: register / login ----------
+    @app.post("/v1/auth/register", status_code=201)
+    def register(req: RegisterReq, db: Session = Depends(db_dep)):
+        if not settings.allow_registration:
+            raise HTTPException(403, detail={"error": {"code": "registration_disabled", "message": "registration is disabled (set LOOP_ALLOW_REGISTRATION=true to enable)"}})
+        if len(req.password) < 8 or "@" not in req.email:
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "password must be >=8 chars and email must be valid"}})
+        if db.query(models.User).filter_by(email=req.email).first():
+            raise HTTPException(409, detail={"error": {"code": "conflict", "message": "an account with this email already exists"}})
+        org = models.Organization(name=req.org_name); db.add(org); db.flush()
+        user = models.User(org_id=org.id, email=req.email, password_hash=hash_password(req.password)); db.add(user); db.flush()
+        proj = models.Project(org_id=org.id, name=req.project_name); db.add(proj); db.flush()
+        db.add(models.ProjectMember(project_id=proj.id, user_id=user.id, role="owner"))
+        db.add(models.Environment(project_id=proj.id, name=req.environment))
+        raw, h, prefix = mint_key()
+        cred = models.ApiCredential(project_id=proj.id, user_id=user.id, name="owner-key", key_hash=h, prefix=prefix, role="owner")
+        db.add(cred)
+        db.add(models.AuditLog(project_id=proj.id, actor_user_id=user.id, action="auth.register", target=user.id, details={"email": req.email}))
+        db.commit()
+        return {"organization": {"id": org.id, "name": org.name}, "user": {"id": user.id, "email": user.email},
+                "project": {"id": proj.id, "name": proj.name}, "api_key": raw,
+                "note": "Shown once; only its hash is persisted. Use it as Bearer token."}
+
+    @app.post("/v1/auth/login")
+    def login(req: LoginReq, db: Session = Depends(db_dep)):
+        check_rate(f"login:{req.email.lower()}", 10, db=db, backend=settings.rate_limit_backend)
+        user = db.query(models.User).filter_by(email=req.email).first()
+        if not user or not verify_password(req.password, user.password_hash):
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid email or password"}})
+        member = db.query(models.ProjectMember).filter_by(user_id=user.id).order_by(models.ProjectMember.id).first()
+        if not member:
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "user has no project membership"}})
+        raw, h, prefix = mint_key()
+        cred = models.ApiCredential(project_id=member.project_id, user_id=user.id, name=f"login:{user.email}",
+                                    key_hash=h, prefix=prefix, role=member.role,
+                                    expires_at=datetime.now(timezone.utc) + timedelta(days=30))
+        db.add(cred)
+        db.add(models.AuditLog(project_id=member.project_id, actor_user_id=user.id, action="auth.login", target=user.id, details={}))
+        db.commit()
+        return {"api_key": raw, "project_id": member.project_id, "role": member.role,
+                "user": {"id": user.id, "email": user.email}, "expires_in_days": 30}
 
     # ---------- projects ----------
     @app.post("/v1/projects", status_code=201)
@@ -786,7 +878,45 @@ def create_app(engine=None) -> FastAPI:
         base = db.query(models.EvaluationRun).filter_by(id=req.baseline_run_id, project_id=project_id).first() if req.baseline_run_id else None
         out = evaluate_gate(req.config, {"id": cand.id, "metrics": cand.metrics} if cand else None,
                             {"id": base.id, "metrics": base.metrics} if base else None)
+        proj = get_project_or_404(db, project_id)
+        if proj.webhook_url and "gate.completed" in (proj.webhook_events or []):
+            verdict = "PASSED" if out["passed"] else "FAILED"
+            notif = _notify_webhook(app, proj, {
+                "event": "gate.completed", "project_id": project_id,
+                "text": f"Loop quality gate {verdict} for project {proj.name} (candidate run {out.get('candidate_run_id')})",
+                "passed": out["passed"], "checks": out["checks"], "config": out["config"],
+                "candidate_run_id": out.get("candidate_run_id"), "baseline_run_id": out.get("baseline_run_id")})
+            out["webhook"] = notif
+            audit(db, project_id, cred, "gate.webhook", project_id, {"delivered": notif.get("delivered"), "passed": out["passed"]})
+            db.commit()
         return out
+
+    # ---------- webhooks ----------
+    @app.put("/v1/projects/{project_id}/webhook")
+    def set_webhook(project_id: str, req: WebhookReq, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role not in ("owner", "admin"):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "webhook config requires owner/admin"}})
+        if req.url and not (req.url.startswith("https://") or req.url.startswith("http://")):
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "url must be http(s)"}})
+        proj = get_project_or_404(db, project_id)
+        proj.webhook_url = req.url or None
+        if req.secret is not None:
+            proj.webhook_secret = req.secret or None
+        proj.webhook_events = req.events or []
+        audit(db, project_id, cred, "webhook.configure", project_id, {"events": proj.webhook_events, "url_host": (req.url or "")[:60]})
+        db.commit()
+        return {"configured": bool(proj.webhook_url), "events": proj.webhook_events}
+
+    @app.post("/v1/projects/{project_id}/webhook/test")
+    def test_webhook(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep)):
+        if cred.project_id != project_id or cred.role not in ("owner", "admin"):
+            raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "requires owner/admin"}})
+        proj = get_project_or_404(db, project_id)
+        result = _notify_webhook(app, proj, {"event": "webhook.test", "project_id": project_id,
+                                             "text": "Loop webhook test ping", "at": datetime.now(timezone.utc).isoformat()})
+        audit(db, project_id, cred, "webhook.test", project_id, {"delivered": result.get("delivered")})
+        db.commit()
+        return result
 
     # ---------- retention & audit ----------
     @app.post("/v1/projects/{project_id}/retention/run")
@@ -814,6 +944,25 @@ def create_app(engine=None) -> FastAPI:
         return {"audit": [{"id": a.id, "action": a.action, "target": a.target, "details": a.details, "created_at": a.created_at.isoformat() if a.created_at else None} for a in rows]}
 
     return app
+
+
+def _notify_webhook(app, proj: models.Project, payload: dict) -> dict:
+    """POST a signed JSON notification (Slack-compatible `text` field included
+    by callers). Never raises into request handling."""
+    import httpx as _httpx
+    if not proj.webhook_url:
+        return {"configured": False}
+    body = json.dumps(payload, default=str).encode()
+    headers = {"Content-Type": "application/json"}
+    if proj.webhook_secret:
+        headers["X-Loop-Signature"] = "sha256=" + hmac.new(proj.webhook_secret.encode(), body, hashlib.sha256).hexdigest()
+    try:
+        with _httpx.Client(timeout=5, transport=getattr(app.state, "webhook_transport", None)) as c:
+            r = c.post(proj.webhook_url, content=body, headers=headers)
+        return {"configured": True, "delivered": r.status_code < 300, "status": r.status_code}
+    except Exception as e:
+        log.warning("webhook delivery failed: %s", e)
+        return {"configured": True, "delivered": False, "error": str(e)[:200]}
 
 
 def _event_cost(model: str | None, usage: dict, payload: dict):

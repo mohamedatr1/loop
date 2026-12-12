@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     storage_dir: str = _f("./loop-data", "LOOP_STORAGE_DIR", "STORAGE_DIR")
     offload_threshold_bytes: int = _f(65536, "LOOP_OFFLOAD_THRESHOLD_BYTES", "OFFLOAD_THRESHOLD_BYTES")  # 0 disables
     s3_bucket: str = _f("", "LOOP_S3_BUCKET", "S3_BUCKET")
+    allow_registration: bool = _f(False, "LOOP_ALLOW_REGISTRATION", "ALLOW_REGISTRATION")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
