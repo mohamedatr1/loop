@@ -1,2 +1,2 @@
-pytest>=8.0
+pytest>=9.2.0
 pgserver>=0.1  # optional: real-PostgreSQL test runs without Docker (scripts/run_postgres_tests.py)
