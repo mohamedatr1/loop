@@ -48,3 +48,15 @@ the ingestion transaction commits) removes a batch.
 - **TypeScript**: same retain-until-ack semantics in memory (narrower
   contract: no crash spool — documented in `sdk-ts/src/client.ts`).
 - Worker loops never die on delivery exceptions; bounded backoff applies.
+- TypeScript SDK mirrors this with an equivalent Node fs spool
+  (`spoolDir`); without it, TS strict is in-memory retention only —
+  the narrower contract is documented in `sdk-ts/src/client.ts`.
+
+## Outbound network boundary
+
+All server-initiated fetches (webhooks, judge) use `PinnedTransport`
+(`backend/app/netguard.py`): single DNS resolution, all-answers policy
+check, connect to the validated IP with TLS hostname verification against
+the original name, per-hop redirect revalidation. OIDC authorization state
+lives in PostgreSQL (`oidc_states`, PKCE + nonce, atomic single-use), so
+callbacks work on any instance.

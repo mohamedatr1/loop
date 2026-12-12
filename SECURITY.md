@@ -44,11 +44,25 @@ invent cryptography. TLS terminates at the reverse proxy.
 - Retention and project deletion delete the blobs they orphan-check via
   `scripts/cleanup_orphans.py`.
 
-## SSRF policy
+## SSRF policy (connection-time enforcement)
 
-Server-initiated fetches (webhooks, LLM judge) refuse destinations resolving
-to private/loopback/link-local/reserved addresses unless
-`LOOP_ALLOW_PRIVATE_DESTINATIONS=true` (local dev). DNS is re-checked at
-fetch time; residual DNS-rebinding TOCTOU risk remains — egress-filter in
-production. Judge errors from blocked destinations are indeterminate,
-never passes. Judge-only evaluations can never pass a quality gate.
+Server-initiated fetches (webhooks, LLM judge) go through `PinnedTransport`:
+the hostname is resolved **once**, every A/AAAA answer must be public
+(private/loopback/link-local/reserved/multicast, IPv4-mapped IPv6, and
+encoded IP forms such as decimal/octal/hex are blocked; mixed public/private
+answers are denied), and the socket connects to the validated IP directly
+with TLS SNI + certificate verification against the original hostname.
+Redirects are revalidated per hop (bounded, loop-detected, no HTTPS→HTTP
+downgrade, Authorization stripped cross-host). No env proxies are used for
+guarded fetches. `LOOP_ALLOW_PRIVATE_DESTINATIONS=true` (local dev only)
+relaxes destination/IP/port policy. Judge errors from blocked destinations
+are indeterminate, never passes. Judge-only evaluations can never pass a
+quality gate. Egress filtering at the host firewall/proxy remains
+recommended defense-in-depth.
+
+## OIDC state
+
+Authorization state (state + nonce + PKCE verifier) is stored server-side in
+PostgreSQL (`oidc_states`), single-use with atomic consumption, 10-minute
+expiry, issuer/redirect binding — works across instances, replay-proof,
+fail-closed (503) if the store is unavailable. Never process memory.

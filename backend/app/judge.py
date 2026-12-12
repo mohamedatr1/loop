@@ -63,8 +63,12 @@ def run_judge(cfg: dict, execution: dict, events: list, expected: dict, transpor
         {"role": "user", "content": user_content}]}
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     headers.update(cfg.get("extra_headers") or {})  # e.g. OpenCode Go x-opencode-session
+    effective_transport = transport
+    if effective_transport is None:
+        from .netguard import PinnedTransport
+        effective_transport = PinnedTransport()
     try:
-        with httpx.Client(timeout=float(cfg.get("timeout", 30)), transport=transport) as c:
+        with httpx.Client(timeout=float(cfg.get("timeout", 30)), transport=effective_transport, trust_env=False) as c:
             r = c.post(base_url.rstrip("/") + "/chat/completions", json=body, headers=headers)
             r.raise_for_status()
             data = r.json()

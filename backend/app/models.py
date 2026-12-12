@@ -259,6 +259,20 @@ class PasswordResetToken(Base):
     created_at = Column(DateTime(timezone=True), default=now)
 
 
+class OidcState(Base):
+    """One-time OIDC authorization state (shared across instances via DB)."""
+    __tablename__ = "oidc_states"
+    id = Column(String, primary_key=True, default=uid)
+    state_hash = Column(String, nullable=False, unique=True, index=True)
+    nonce = Column(String, nullable=False)
+    code_verifier = Column(String, nullable=False)  # server-side only; needed at token exchange
+    redirect_uri = Column(String, nullable=False)
+    issuer = Column(String, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=now)
+
+
 class RateHit(Base):
     __tablename__ = "rate_hits"
     id = Column(String, primary_key=True, default=uid)

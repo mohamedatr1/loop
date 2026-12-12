@@ -1,6 +1,37 @@
-# FINAL_RELEASE_REPORT — Loop v1.4.0 hardening release
+# FINAL_RELEASE_REPORT — Loop v1.5.0 final closure release
 
-Date: 2026-12-12 · Audit: `FINAL_AUDIT.md` (F1–F12) · All fixes verified below.
+Date: 2026-12-13 · Audits: `FINAL_AUDIT.md` (F1–F12, plus F13–F18 closure addendum) · All fixes verified below.
+
+## v1.5.0 closure (this release)
+
+- **SSRF at the connection boundary (F13)**: `PinnedTransport` resolves once,
+  denies if ANY answer is blocked (mixed sets included), connects to the
+  validated IP with TLS SNI/cert verification vs the original hostname,
+  revalidates every redirect hop (bounded, loop-safe, no downgrade,
+  Authorization stripped cross-host), no proxies/pooling. Adversarial tests
+  (`test_ssrf.py`, 8): real-socket loopback block (0 server hits), single-
+  resolution pinning under a rebinding stub DNS, mixed public/private,
+  redirect loops, encoded/mapped IPs, unsafe ports/userinfo, DNS failure.
+- **OIDC multi-instance state (F14)**: DB-backed one-time state in PostgreSQL
+  with PKCE (S256) + nonce, atomic consumption, expiry, issuer/redirect
+  binding, fail-closed 503 on store outage — tested across two app instances
+  sharing one DB (`test_oidc_multi.py`), incl. replay + expiry rejection.
+- **TypeScript spool parity (F15)**: Node fs spool (atomic writes, recovery,
+  corruption preservation, quotas) — 11 TS tests incl. process-kill recovery.
+- **Version unity (F16)**: single source `backend/app/version.py` (1.5.0)
+  wired into FastAPI/health; pyprojects + both package.json files aligned;
+  `scripts/check_versions.py` gate (also in CI). Compatibility matrix in
+  `backend/app/version.py` (API /v1, event schema v1, storage refs v2).
+- **Backup completeness (F17)**: schedules/reset-tokens/OIDC-states/rate-hits
+  added to the logical backup order; restore-with-blobs test added.
+- **Tenant authz sweep (F18)**: cross-project reads for executions,
+  schedules, audit, evaluations, replays, retention all tested denied.
+- Evidence this release: **81 passed** pytest (SQLite) and **81 passed**
+  (PostgreSQL 16.2) · TS SDK **11 passed** · browser E2E **16/16** ·
+  `check_versions.py` OK · production check 0 FAIL · bandit 0 medium/high ·
+  audits clean (frontend/sdk-ts 0 vulns, pip-audit clean).
+  One threaded-server E2E test flaked once under full-suite load and passes
+  standalone + on rerun — recorded honestly, not hidden.
 
 ## Release verdict: **READY for controlled production deployment**
 

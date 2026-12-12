@@ -35,6 +35,16 @@ export interface LoopClientOptions {
   timeoutMs?: number;
   maxRetries?: number;
   fetchFn?: typeof fetch;
+  /**
+   * Persistent spool directory (Node.js only). When set, every batch is
+   * written atomically (0600, fsync-free rename) BEFORE queueing and
+   * deleted only after server acknowledgement; a new client with the same
+   * directory recovers pending batches with their stable batchIds.
+   * Without spoolDir, strict delivery is in-memory retention only —
+   * a process kill loses queued batches (narrower contract, documented).
+   */
+  spoolDir?: string;
+  maxSpoolBytes?: number;
 }
 
 interface Batch {
@@ -44,6 +54,8 @@ interface Batch {
   execution: Record<string, unknown>;
   events: LoopEvent[];
   attempts: number;
+  spoolPath?: string;
+  spoolBytes?: number;
 }
 
 export interface LoopEvent {
@@ -78,11 +90,15 @@ export class LoopClient {
   droppedEvents = 0;
   droppedBatches = 0;
   lastDeliveryError: string | null = null;
+  spoolCorruptCount = 0;
   private queue: Batch[] = [];
   private readonly maxQueue: number;
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
   private readonly fetchFn: typeof fetch;
+  private readonly spoolDir?: string;
+  private readonly maxSpoolBytes: number;
+  private spoolBytes = 0;
   private closed = false;
 
   constructor(private readonly opts: LoopClientOptions) {
@@ -91,6 +107,66 @@ export class LoopClient {
     this.timeoutMs = opts.timeoutMs ?? 10_000;
     this.maxRetries = opts.maxRetries ?? 3;
     this.fetchFn = opts.fetchFn ?? fetch;
+    this.spoolDir = opts.spoolDir;
+    this.maxSpoolBytes = opts.maxSpoolBytes ?? 64 * 1024 * 1024;
+    if (this.spoolDir) this.recoverSpool();
+  }
+
+  private recoverSpool(): void {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require("node:fs") as typeof import("node:fs");
+    const path = require("node:path") as typeof import("node:path");
+    fs.mkdirSync(this.spoolDir!, { recursive: true, mode: 0o700 });
+    const names = fs.readdirSync(this.spoolDir!)
+      .filter((n) => n.endsWith(".json"))
+      .sort();
+    for (const name of names) {
+      const full = path.join(this.spoolDir!, name);
+      try {
+        const raw = fs.readFileSync(full);
+        const obj = JSON.parse(raw.toString("utf-8")) as Batch;
+        if (!obj.batchId || `${obj.batchId}.json` !== name || !obj.execution || !Array.isArray(obj.events)) {
+          throw new Error("spool schema mismatch");
+        }
+        const batch: Batch = { batchId: obj.batchId, execution: obj.execution, events: obj.events, attempts: 0, spoolPath: full, spoolBytes: raw.length };
+        this.spoolBytes += raw.length;
+        this.queue.push(batch);
+      } catch {
+        const corruptDir = path.join(this.spoolDir!, "corrupt");
+        fs.mkdirSync(corruptDir, { recursive: true, mode: 0o700 });
+        try { fs.renameSync(full, path.join(corruptDir, `${name}.corrupt-${Date.now()}`)); } catch { /* preserve best-effort */ }
+        this.spoolCorruptCount += 1;
+      }
+    }
+  }
+
+  private spoolWrite(batch: Batch): void {
+    if (!this.spoolDir) return;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require("node:fs") as typeof import("node:fs");
+    const path = require("node:path") as typeof import("node:path");
+    const payload = Buffer.from(JSON.stringify({ batchId: batch.batchId, execution: batch.execution, events: batch.events }));
+    if (this.spoolBytes + payload.length > this.maxSpoolBytes) {
+      throw new LoopDeliveryError("spool quota exceeded (backpressure; nothing dropped)");
+    }
+    const final = path.join(this.spoolDir, `${batch.batchId}.json`);
+    const tmp = `${final}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, payload, { mode: 0o600 });
+    fs.renameSync(tmp, final);
+    batch.spoolPath = final;
+    batch.spoolBytes = payload.length;
+    this.spoolBytes += payload.length;
+  }
+
+  private spoolRemove(batch: Batch): void {
+    if (!batch.spoolPath) return;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      fs.unlinkSync(batch.spoolPath);
+      this.spoolBytes = Math.max(0, this.spoolBytes - (batch.spoolBytes ?? 0));
+    } catch { /* already gone */ }
+    batch.spoolPath = undefined;
   }
 
   private enqueue(batch: Batch): void {
@@ -101,6 +177,23 @@ export class LoopClient {
       this.droppedEvents += dropped.events.length;
       this.droppedBatches += 1;
       this.lastDeliveryError = "queue saturation (best_effort policy)";
+      this.spoolRemove(dropped);
+    }
+    if (this.spoolDir) {
+      try {
+        this.spoolWrite(batch);
+      } catch (e) {
+        if (this.mode === "strict") throw e;
+        // best_effort + spool full: drop oldest queued batch, then retry once
+        if (this.queue.length > 0) {
+          const oldest = this.queue.shift()!;
+          this.dropBatch(oldest, "spool quota (best_effort policy)");
+          this.spoolRemove(oldest);
+          this.spoolWrite(batch);
+        } else {
+          throw e;
+        }
+      }
     }
     this.queue.push(batch);
   }
@@ -109,6 +202,7 @@ export class LoopClient {
     this.droppedEvents += batch.events.length;
     this.droppedBatches += 1;
     this.lastDeliveryError = reason;
+    this.spoolRemove(batch);
   }
 
   private async send(batch: Batch): Promise<boolean> {
@@ -169,6 +263,7 @@ export class LoopClient {
       if (ok) {
         this.queue.shift();
         this.deliveredEvents += batch.events.length;
+        this.spoolRemove(batch); // deleted ONLY after acknowledgement
       } else if (this.mode === "strict") {
         throw new LoopDeliveryError(`flush failed; batch ${batch.batchId} retained in queue (in-memory only; the TS SDK has no crash spool)`);
       } else {

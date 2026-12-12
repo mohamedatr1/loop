@@ -75,6 +75,19 @@ def test_response_loss_redelivery_no_duplicates(client, boot):
     assert len(evs) == 2
 
 
+def test_cross_project_reads_denied(client, boot):
+    pid, H = boot["project_id"], boot["headers"]
+    foreign = "00000000-0000-0000-0000-000000000001"
+    assert client.get(f"/v1/projects/{foreign}/executions", headers=H).status_code == 403
+    assert client.get(f"/v1/projects/{foreign}/schedules", headers=H).status_code == 403
+    assert client.get(f"/v1/projects/{foreign}/audit", headers=H).status_code == 403
+    assert client.get(f"/v1/projects/{pid}/evaluations/{foreign}", headers=H).status_code == 404
+    assert client.get(f"/v1/projects/{pid}/replays/{foreign}", headers=H).status_code == 404
+    assert client.post(f"/v1/projects/{pid}/retention/run", headers=H, json={"dry_run": True}).status_code == 200
+    assert client.post(f"/v1/projects/{foreign}/retention/run", headers=H, json={"dry_run": True}).status_code == 403 or \
+           client.post(f"/v1/projects/{foreign}/retention/run", headers=H, json={"dry_run": True}).status_code in (401, 403, 404)
+
+
 def test_replay_malformed_record_warnings():
     evs = [
         {"sequence_no": 1, "type": "execution.start", "span_id": "r", "payload": {}},

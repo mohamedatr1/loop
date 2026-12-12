@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.5.0 — 2026-12-13 (final security closure)
+
+- **SSRF/DNS-rebinding closed at the connection boundary**: pinned-IP
+  transport with TLS hostname verification, per-hop redirect revalidation,
+  strict destination policy (mixed answers denied).
+- **OIDC state in PostgreSQL**: one-time, PKCE-bound, nonce-checked,
+  atomic consumption — multi-instance safe, fail-closed on store outage.
+- **TypeScript SDK persistent spool** with crash recovery (process-kill
+  tested); Python/TS delivery contracts now at parity.
+- **Version unity**: single source of truth (`backend/app/version.py`),
+  all packages at 1.5.0, `scripts/check_versions.py` gate in CI.
+- Backup completeness (schedules/reset/OIDC tables), cross-tenant test
+  sweep, MIT LICENSE. See `FINAL_RELEASE_REPORT.md`.
+
 ## v1.4.0 — 2026-12-12 (security hardening release)
 
 - **Storage security rewrite**: versioned, per-project-namespaced payload

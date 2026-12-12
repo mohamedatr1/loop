@@ -140,6 +140,29 @@ def test_retention_deletes_offloaded_blob(iso):
     assert remaining == [], f"orphaned blobs remain: {remaining}"
 
 
+def test_restore_with_blobs_roundtrip(iso):
+    """Backup DB + same storage dir -> restore into fresh DB -> payload resolves."""
+    import json as _json
+    from app.backup import backup_to_file, restore_all
+    from app.db import make_engine
+    from app.main import create_app
+    c, H, pid = iso["client"], iso["headers"], iso["project_id"]
+    big = "z" * 400
+    r = c.post(f"/v1/projects/{pid}/executions/ingest", headers=H, json={
+        "execution": {"external_id": "restore-big", "agent_name": "sec-agent"},
+        "events": [{"client_event_id": "restore-big-1", "sequence_no": 1, "type": "note", "span_id": "root",
+                    "payload": {"data": big}}]})
+    assert r.status_code == 200, r.text
+    eid = r.json()["execution_id"]
+    fpath = str(iso["tmp"] / "bk.json")
+    backup_to_file(iso["engine"], fpath)
+    engine2 = make_engine(f"sqlite:///{iso['tmp']}/restored2.db")
+    restore_all(engine2, _json.load(open(fpath)))
+    c2 = TestClient(create_app(engine2))
+    evs = c2.get(f"/v1/projects/{pid}/executions/{eid}/events", headers=H).json()["events"]
+    assert evs[0]["payload"]["data"] == big
+
+
 def test_orphan_scan_finds_unreferenced(iso):
     from app.storage import find_orphans
     storage = iso["app"].state.storage

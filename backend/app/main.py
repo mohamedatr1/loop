@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, text
+from sqlalchemy import or_, text, update
 from sqlalchemy.orm import Session
 
 from . import models
@@ -20,6 +20,7 @@ from .replay import compare_executions, live_simulation, recorded_replay
 from .gates import evaluate_gate
 from .storage import contains_reserved_ref, make_storage, maybe_offload, resolve
 from .netguard import is_blocked_destination
+from .version import __version__
 from .judge import run_judge
 
 import time as _time_mod
@@ -271,13 +272,17 @@ def create_app(engine=None) -> FastAPI:
         from .db import engine as default_engine
         engine = default_engine
     Base.metadata.create_all(bind=engine)
-    app = FastAPI(title="Loop", version="1.0.0")
+    app = FastAPI(title="Loop", version=__version__)
     app.state.engine = engine
     app.state.storage = make_storage(settings)
     app.state.judge_transport = None  # injectable in tests; None = real HTTP
     app.state.webhook_transport = None  # injectable in tests; None = real HTTP
     app.state.oidc_transport = None  # injectable in tests; None = real HTTP
-    app.state.oidc_states: dict[str, float] = {}  # state -> expiry epoch (single-process)
+    # OIDC state lives in the shared DB (oidc_states table) — never process
+    # memory — so callbacks work across instances and cannot be replayed.
+    if (settings.oidc_issuer or settings.oidc_client_id) and settings.database_url.startswith("sqlite"):
+        log.error("OIDC configured with SQLite: state is shared via the DB file, "
+                  "but multi-instance production requires PostgreSQL (LOOP_OIDC_* + DATABASE_URL=postgresql+psycopg://…)")
 
     def db_dep():
         db = SessionLocal(bind=engine) if False else None
@@ -368,7 +373,7 @@ def create_app(engine=None) -> FastAPI:
     # ---------- health ----------
     @app.get("/health")
     def health():
-        return {"status": "ok", "service": "loop", "version": "1.0.0"}
+        return {"status": "ok", "service": "loop", "version": __version__}
 
     @app.get("/metrics")
     def metrics(db: Session = Depends(db_dep)):
@@ -477,44 +482,93 @@ def create_app(engine=None) -> FastAPI:
         return {"api_key": first["api_key"], "project_id": first["project_id"], "role": first["role"],
                 "user": {"id": user.id, "email": user.email}, "expires_in_days": 30, "projects": projects_out}
 
-    # ---------- OIDC SSO ----------
+    # ---------- OIDC SSO (DB-backed one-time state + PKCE + nonce) ----------
     @app.get("/v1/auth/oidc/authorize-url")
-    def oidc_authorize(redirect_uri: Optional[str] = None):
+    def oidc_authorize(redirect_uri: Optional[str] = None, db: Session = Depends(db_dep)):
+        import base64, hashlib as _hl, secrets as _secrets, urllib.parse as _up
         if not settings.oidc_issuer or not settings.oidc_client_id:
             raise HTTPException(503, detail={"error": {"code": "oidc_not_configured", "message": "OIDC is not configured (set LOOP_OIDC_ISSUER and LOOP_OIDC_CLIENT_ID)"}})
-        import time as _time, urllib.parse as _up
-        state = uuid.uuid4().hex
-        app.state.oidc_states[state] = _time.time() + 600
         uri = redirect_uri or settings.oidc_redirect_uri
         if not uri:
             raise HTTPException(422, detail={"error": {"code": "validation", "message": "redirect_uri required"}})
+        now = datetime.now(timezone.utc)
+        try:
+            db.query(models.OidcState).filter(models.OidcState.expires_at < now).delete(synchronize_session=False)
+            state = _secrets.token_urlsafe(32)
+            nonce = _secrets.token_urlsafe(16)
+            verifier = _secrets.token_urlsafe(48)
+            challenge = base64.urlsafe_b64encode(_hl.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+            db.add(models.OidcState(state_hash=hash_key(state), nonce=nonce, code_verifier=verifier,
+                                    redirect_uri=uri, issuer=settings.oidc_issuer,
+                                    expires_at=now + timedelta(minutes=10)))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise HTTPException(503, detail={"error": {"code": "oidc_state_unavailable", "message": "OIDC state store unavailable (fail-closed)"}})
         qs = _up.urlencode({"client_id": settings.oidc_client_id, "redirect_uri": uri,
-                            "response_type": "code", "scope": "openid email profile", "state": state})
-        return {"authorize_url": f"{settings.oidc_issuer.rstrip('/')}/authorize?{qs}", "state": state}
+                            "response_type": "code", "scope": "openid email profile", "state": state,
+                            "nonce": nonce, "code_challenge": challenge, "code_challenge_method": "S256"})
+        return {"authorize_url": f"{settings.oidc_issuer.rstrip('/')}/authorize?{qs}", "state": state, "nonce": nonce}
 
     @app.post("/v1/auth/oidc/callback")
     def oidc_callback(req: OidcCallbackReq, db: Session = Depends(db_dep)):
-        import time as _time
-        import httpx as _httpx
+        import base64, httpx as _httpx, json as _json
         if not settings.oidc_issuer or not settings.oidc_client_id:
             raise HTTPException(503, detail={"error": {"code": "oidc_not_configured", "message": "OIDC is not configured"}})
-        if req.state is not None:
-            exp = app.state.oidc_states.pop(req.state, None)
-            if not exp or exp < _time.time():
-                raise HTTPException(400, detail={"error": {"code": "invalid_state", "message": "state mismatch or expired"}})
+        if not req.state:
+            raise HTTPException(400, detail={"error": {"code": "invalid_state", "message": "state required"}})
+        now = datetime.now(timezone.utc)
+        try:
+            row = db.query(models.OidcState).filter_by(state_hash=hash_key(req.state)).first()
+            if not row or row.consumed_at is not None:
+                raise HTTPException(400, detail={"error": {"code": "invalid_state", "message": "state mismatch, expired, or already used"}})
+            exp = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+            if exp < now or row.issuer != settings.oidc_issuer:
+                raise HTTPException(400, detail={"error": {"code": "invalid_state", "message": "state expired or issuer mismatch"}})
+            if req.redirect_uri and req.redirect_uri != row.redirect_uri:
+                raise HTTPException(400, detail={"error": {"code": "invalid_state", "message": "redirect_uri mismatch"}})
+            # Atomic single-use consumption (concurrent callbacks: exactly one wins)
+            upd = db.execute(update(models.OidcState)
+                             .where(models.OidcState.id == row.id, models.OidcState.consumed_at.is_(None))
+                             .values(consumed_at=now).execution_options(synchronize_session=False))
+            db.commit()
+            if upd.rowcount != 1:
+                raise HTTPException(400, detail={"error": {"code": "invalid_state", "message": "state already used"}})
+            expected_nonce, verifier, redirect_uri = row.nonce, row.code_verifier, row.redirect_uri
+        except HTTPException:
+            raise
+        except Exception:
+            db.rollback()
+            raise HTTPException(503, detail={"error": {"code": "oidc_state_unavailable", "message": "OIDC state store unavailable (fail-closed)"}})
         issuer = settings.oidc_issuer.rstrip("/")
         transport = getattr(app.state, "oidc_transport", None)
         try:
-            with _httpx.Client(timeout=30, transport=transport) as c:
+            with _httpx.Client(timeout=30, transport=transport, trust_env=False) as c:
                 tok = c.post(f"{issuer}/token", data={
                     "grant_type": "authorization_code", "code": req.code,
-                    "redirect_uri": req.redirect_uri or settings.oidc_redirect_uri,
+                    "redirect_uri": redirect_uri, "code_verifier": verifier,
                     "client_id": settings.oidc_client_id, "client_secret": settings.oidc_client_secret})
                 tok.raise_for_status()
-                access = tok.json()["access_token"]
+                tok_json = tok.json()
+                access = tok_json["access_token"]
+                id_token = tok_json.get("id_token")
+                if id_token:
+                    try:
+                        payload_seg = id_token.split(".")[1]
+                        claims = _json.loads(base64.urlsafe_b64decode(payload_seg + "=" * (-len(payload_seg) % 4)))
+                        if claims.get("nonce") is not None and claims["nonce"] != expected_nonce:
+                            raise HTTPException(400, detail={"error": {"code": "invalid_nonce", "message": "nonce mismatch"}})
+                        if claims.get("iss") not in (None, settings.oidc_issuer.rstrip("/")):
+                            raise HTTPException(400, detail={"error": {"code": "invalid_issuer", "message": "issuer mismatch"}})
+                    except HTTPException:
+                        raise
+                    except Exception:
+                        raise HTTPException(400, detail={"error": {"code": "invalid_id_token", "message": "malformed id_token"}})
                 ui = c.get(f"{issuer}/userinfo", headers={"Authorization": f"Bearer {access}"})
                 ui.raise_for_status()
                 info = ui.json()
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(502, detail={"error": {"code": "oidc_exchange_failed", "message": str(e)[:200]}})
         sub, email = info.get("sub"), info.get("email") or f"{sub}@sso.local"
@@ -1377,12 +1431,16 @@ def _notify_webhook(app, proj: models.Project, payload: dict) -> dict:
     if proj.webhook_secret:
         headers["X-Loop-Signature"] = "sha256=" + hmac.new(proj.webhook_secret.encode(), body, hashlib.sha256).hexdigest()
     try:
-        with _httpx.Client(timeout=5, transport=getattr(app.state, "webhook_transport", None)) as c:
+        injected = getattr(app.state, "webhook_transport", None)
+        if injected is None:
+            from .netguard import PinnedTransport
+            injected = PinnedTransport()
+        with _httpx.Client(timeout=5, transport=injected, trust_env=False) as c:
             r = c.post(proj.webhook_url, content=body, headers=headers)
         return {"configured": True, "delivered": r.status_code < 300, "status": r.status_code}
     except Exception as e:
-        log.warning("webhook delivery failed: %s", e)
-        return {"configured": True, "delivered": False, "error": str(e)[:200]}
+        log.warning("webhook delivery failed: %s", type(e).__name__)
+        return {"configured": True, "delivered": False, "error": "delivery_failed"}
 
 
 def _event_cost(model: str | None, usage: dict, payload: dict):

@@ -68,6 +68,40 @@ OIDC `state` held in single-process memory; login/register email-existence
 signal (409) accepted; register/login/forgot rate limits are per-identity
 (DB-backed) not per-IP.
 
+## Addendum — final closure audit (post-v1.4.0)
+
+### F13 (High) — SSRF TOCTOU / DNS rebinding
+`netguard.is_blocked_destination` resolves DNS at check time, but httpx then
+re-resolves independently at connect time. A hostname can return a public IP
+for validation and a private IP for connection (rebinding), or mixed
+public/private record sets can be picked apart by the client. Redirects were
+not revalidated per-hop (httpx default: no redirect following in our
+clients, but any future follow would inherit trust), and unsafe ports /
+userinfo URLs / encoded IP forms (decimal/octal/hex, IPv4-mapped IPv6) were
+only partially covered.
+
+### F14 (High) — OIDC state kept in process memory
+`app.state.oidc_states` (dict) breaks multi-instance deployments: a callback
+landing on a different instance fails, and state replay protection depends on
+single-process memory. No PKCE, no nonce.
+
+### F15 (Medium) — TypeScript SDK has no persistent spool
+TS strict mode retains batches only in memory; a process kill loses them.
+Its documented contract was narrower (honest), but parity with the Python
+spool was missing.
+
+### F16 (Medium) — Release version drift
+CHANGELOG said 1.4.0 while backend/FastAPI/Python SDK/TS SDK/frontend all
+said 1.0.0. No single source of truth or consistency check.
+
+### F17 (Low) — Backup table list incomplete
+`backup.py` ORDER omitted `evaluation_schedules`, `password_reset_tokens`,
+`oidc_states`, `rate_hits` — logical backups silently skipped those tables.
+
+### F18 (Low) — No dataset-version/audit cross-project tests
+Several scoped endpoints relied on the same project check pattern but lacked
+direct cross-project regression tests.
+
 ## Verified sound (no change needed)
 Parameterized SQL everywhere; hashed API keys; PBKDF2 passwords; fail-closed
 redaction; ingestion dedupe by `client_event_id` with atomic commit before

@@ -16,7 +16,8 @@ ORDER = [
     "organizations", "users", "projects", "project_members", "environments", "agents",
     "api_credentials", "executions", "spans", "events", "quarantine", "datasets",
     "dataset_versions", "test_cases", "evaluation_runs", "evaluation_results",
-    "replay_runs", "comparisons", "audit_logs",
+    "evaluation_schedules", "replay_runs", "comparisons", "audit_logs",
+    "password_reset_tokens", "oidc_states", "rate_hits",
 ]
 
 

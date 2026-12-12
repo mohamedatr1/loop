@@ -123,6 +123,80 @@ test("best_effort drop counters are honest", async () => {
   assert.ok(client.lastDeliveryError);
 });
 
+test("spool recovery: new client delivers spooled batch with same ID", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const spool = fs.mkdtempSync(path.join(os.tmpdir(), "loop-spool-"));
+  const failing = async () => { throw new Error("down"); };
+  const c1 = new LoopClient({
+    baseUrl: "http://loop.test", apiKey: "lp_x", projectId: "p1",
+    mode: "strict", maxRetries: 0, fetchFn: failing, spoolDir: spool,
+  });
+  await c1.execution("agent", {}, async (ctx) => { ctx.recordToolCall("t", { a: 1 }, { ok: 1 }); return "v"; });
+  await assert.rejects(c1.flush(), LoopDeliveryError);
+  const files = fs.readdirSync(spool).filter((f) => f.endsWith(".json"));
+  assert.equal(files.length, 1);
+  const batchId = files[0].slice(0, -5);
+  const cap = [];
+  const c2 = new LoopClient({
+    baseUrl: "http://loop.test", apiKey: "lp_x", projectId: "p1",
+    mode: "strict", maxRetries: 0, spoolDir: spool,
+    fetchFn: async (_u, init) => { cap.push(JSON.parse(init.body)); return { status: 200, json: async () => ({ acknowledged_persistence: true }) }; },
+  });
+  await c2.flush();
+  assert.equal(cap[0].idempotency_key, batchId);
+  assert.equal(fs.readdirSync(spool).filter((f) => f.endsWith(".json")).length, 0);
+});
+
+test("spool survives process kill (child exits hard)", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const { pathToFileURL } = await import("node:url");
+  const spool = fs.mkdtempSync(path.join(os.tmpdir(), "loop-spool-kill-"));
+  const distUrl = new URL("../dist/index.js", import.meta.url).href;
+  const child = path.join(spool, "child.mjs");
+  fs.writeFileSync(child, `
+    import { LoopClient } from ${JSON.stringify(distUrl)};
+    const c = new LoopClient({ baseUrl: "http://loop.test", apiKey: "lp_x", projectId: "p1",
+      mode: "strict", maxRetries: 0, spoolDir: ${JSON.stringify(spool)},
+      fetchFn: async () => { throw new Error("down"); } });
+    await c.execution("agent", {}, async () => "survive");
+    process.stdout.write("QUEUED\\n");
+    process.exit(7); // hard kill: no cleanup handlers
+  `);
+  const proc = spawnSync(process.execPath, [child], { encoding: "utf-8", timeout: 30000 });
+  assert.equal(proc.status, 7, proc.stderr);
+  const files = fs.readdirSync(spool).filter((f) => f.endsWith(".json"));
+  assert.equal(files.length, 1);
+  const cap = [];
+  const c2 = new LoopClient({
+    baseUrl: "http://loop.test", apiKey: "lp_x", projectId: "p1",
+    mode: "strict", maxRetries: 0, spoolDir: spool,
+    fetchFn: async (_u, init) => { cap.push(JSON.parse(init.body)); return { status: 200, json: async () => ({ acknowledged_persistence: true }) }; },
+  });
+  await c2.flush();
+  assert.equal(cap[0].idempotency_key, files[0].slice(0, -5));
+});
+
+test("corrupt spool file is preserved and counted", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const spool = fs.mkdtempSync(path.join(os.tmpdir(), "loop-spool-corrupt-"));
+  fs.writeFileSync(path.join(spool, "deadbeef.json"), "{not json");
+  const c = new LoopClient({
+    baseUrl: "http://loop.test", apiKey: "lp_x", projectId: "p1",
+    mode: "strict", spoolDir: spool,
+    fetchFn: async () => ({ status: 200, json: async () => ({ acknowledged_persistence: true }) }),
+  });
+  assert.equal(c.spoolCorruptCount, 1);
+  assert.ok(fs.existsSync(path.join(spool, "corrupt")));
+  assert.equal(fs.readdirSync(path.join(spool, "corrupt")).length, 1);
+});
+
 test("bounded queue drops oldest in best_effort", async () => {
   const cap = [];
   const client = new LoopClient({
