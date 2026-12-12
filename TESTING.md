@@ -1,7 +1,13 @@
 # TESTING
 
 Run: `pytest backend/tests sdk/tests -q` (SQLite-backed, deterministic,
-no network, no API keys). Postgres: set LOOP_TEST_POSTGRES_URL.
+no network, no API keys) — **68 passed**. PostgreSQL: `python
+scripts/run_postgres_tests.py` (pgserver, no Docker) — **68 passed**.
+TypeScript SDK: `npm test` in `sdk-ts/` — **8 passed**. Browser:
+`python scripts/e2e_browser.py` — **16/16** incl. accessibility checks.
+Hardening suites: `test_storage_security.py` (traversal/forgery/symlink/
+orphans), `test_hardening.py` (gates/SSRF/idempotency/replay integrity),
+SDK spool crash-kill + corruption tests. See FINAL_RELEASE_REPORT.md.
 
 Coverage of spec §15: unit (evaluators, redaction, ordering, comparison,
 gates), API integration (ingestion idempotency, tenant isolation, authz,

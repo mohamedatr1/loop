@@ -45,6 +45,11 @@ def run_judge(cfg: dict, execution: dict, events: list, expected: dict, transpor
     if not base_url or not model:
         return indeterminate("judge not configured (base_url/model missing)")
 
+    if transport is None:
+        from .netguard import is_blocked_destination
+        if is_blocked_destination(base_url.rstrip("/") + "/chat/completions"):
+            return indeterminate("judge destination blocked by SSRF policy", judge_error="destination_blocked")
+
     tool_summary = [({"type": e.get("type"), "name": e.get("name"), "tool_name": (e.get("payload") or {}).get("tool_name")})
                     for e in events if e.get("type", "").startswith("tool.")]
     user_content = json.dumps({

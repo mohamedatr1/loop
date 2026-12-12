@@ -12,3 +12,9 @@
   restore tested in test suite against a temp DB.
 - No hidden egress: Loop makes no outbound calls except explicit,
   user-configured provider adapters invoked by the user's own agent code.
+- Blob lifecycle: offloaded payloads are content-addressed per project
+  namespace (v2 references). Retention and project deletion delete the
+  blobs they dereference (count reported as `blobs_deleted`); a periodic
+  orphan sweep (`scripts/cleanup_orphans.py`, `--delete` to remove) catches
+  anything left by crashes. Backups must include the payload storage
+  directory alongside the database dump to restore referenced blobs.

@@ -1,0 +1,90 @@
+# FINAL_RELEASE_REPORT — Loop v1.4.0 hardening release
+
+Date: 2026-12-12 · Audit: `FINAL_AUDIT.md` (F1–F12) · All fixes verified below.
+
+## Release verdict: **READY for controlled production deployment**
+
+No unaddressed critical/high findings remain from the audit. Residual risks
+are enumerated honestly at the end; none are concealed.
+
+## What changed
+
+### Storage security (F1–F3) — rewritten
+- Versioned v2 references `{"__loop_ref_v2__": {"v":2, "ns":"project:<id>", "sha256", "size"}}` created only server-side.
+- Ingestion quarantines any user payload containing reserved ref fields.
+- Local storage: trusted resolved root, per-project namespace dirs
+  (Windows-safe `project_<id>`), strict sha/namespace validation, atomic
+  0600 writes (fsync + replace, no overwrite), `O_NOFOLLOW` reads,
+  symlink rejection, digest verification, 64 MiB cap.
+- S3: keys always derived `ns/sha256.json` after validation.
+- Reads resolve only within the owning project's namespace; legacy v1 refs
+  are strictly validated, legacy-namespace only. Errors are generic markers.
+
+### SDK delivery reliability (F4–F6)
+- Python: stable `batch_id` = idempotency key across retries/requeues/
+  restarts; peek-not-pop delivery (batch removed only after server ack);
+  strict retains + raises (never drops); best-effort drops are counted
+  (`dropped_events`, `dropped_batches`, `last_delivery_error`); worker
+  exception-guarded with bounded backoff; **persistent spool** for strict
+  mode (atomic fsynced writes, quota, corruption preservation under
+  `corrupt/`, crash recovery — including a hard-kill `os._exit` test).
+- TypeScript: same retain-until-ack semantics + stable IDs + counters
+  (documented narrower contract: in-memory only, no crash spool).
+
+### Isolation, gates, SSRF, replay (F5 dataset, F7–F11)
+- Evaluation runs reject dataset versions from other projects (404).
+- Judge-only evaluations can never pass a quality gate.
+- SSRF guard (`netguard.py`) blocks private/loopback/link-local webhook and
+  judge destinations unless `LOOP_ALLOW_PRIVATE_DESTINATIONS=true`.
+- Recorded/live replay report malformed-record `warnings` + `degraded`;
+  live mode honours destination allowlists. Still zero external calls.
+- Retention and project deletion now delete referenced blobs;
+  `scripts/cleanup_orphans.py` sweeps leftovers.
+
+## Evidence (exact commands → results)
+
+| Command | Result |
+|---|---|
+| `pytest backend/tests sdk/tests -q` (SQLite) | **68 passed** |
+| `python scripts/run_postgres_tests.py` (PostgreSQL 16.2) | **68 passed** |
+| `npm test` in `sdk-ts/` | **8 passed** (stable-ID, strict-retain, drop counters…) |
+| `python -m pytest sdk/tests -q` (spool kill/corruption) | included above; hard-kill recovery verified |
+| `python scripts/verify_reset_live.py` (live) | forgot-password → token present (dev expose) |
+| `python scripts/production_check.py` | **0 FAIL** |
+| `python scripts/e2e_browser.py` (Chromium) | **16/16 PASS** incl. a11y, promote, replay summary |
+| Dependency audits | frontend 0 vulns (Next 16.5), sdk-ts 0, pip-audit clean |
+| Live provider E2E (earlier) | muse-ember-1.1-free completion+tool+judge — `REAL_PROVIDER_E2E.md` |
+
+New regression suites: `test_storage_security.py` (traversal, forged refs,
+cross-tenant, symlink, retention blobs, orphans — all failed pre-fix),
+`test_hardening.py` (judge-only gate, cross-project datasets, SSRF,
+response-loss idempotency, replay corruption), SDK spool/kill tests.
+
+## Acceptance gates (§12) — classification
+
+| Gate | Status |
+|---|---|
+| Path traversal fixed; invalid keys rejected; forged refs impossible | VERIFIED |
+| Storage ownership enforced (namespace-checked resolution) | VERIFIED |
+| Python SDK: no silent batch loss; stable idempotency; spool crash-safe | VERIFIED (incl. process-kill test) |
+| TypeScript SDK delivery semantics verified | VERIFIED (in-memory contract, documented) |
+| Server ingestion atomic + deduplicated; ack after commit | VERIFIED (response-loss test) |
+| Recorded replay cannot trigger external tools | VERIFIED |
+| Live rerun safety restrictions tested | VERIFIED |
+| Gates cannot pass on missing/judge-only data | VERIFIED |
+| Retention/deletion incl. blobs; orphan sweep | VERIFIED |
+| Backup + restore verified (DB + blob refs) | VERIFIED |
+| Cross-tenant access tests | VERIFIED |
+| Full suites + browser E2E | VERIFIED |
+| Docker image build | NOT VERIFIED locally (no Docker here) — GitHub Actions `docker-build` job added; run it on your infrastructure |
+| Live IdP SSO / SMTP delivery / S3 backend | PARTIALLY VERIFIED (contract/stub tests only; needs your IdP/SMTP/bucket) |
+| Real commercial provider beyond OpenCode Go | PARTIALLY VERIFIED (OpenCode Go gateway live-verified; direct OpenAI/Anthropic keys not exercised) |
+
+## Remaining risks (honest)
+
+- DNS-rebinding TOCTOU on SSRF checks (mitigate with egress filtering in prod).
+- OIDC `state` held in single-process memory (fine single-instance; use sticky sessions or shared store at scale).
+- `/metrics` unauthenticated by design (aggregate counts only) — restrict at proxy.
+- TS SDK has no crash spool (documented narrower contract).
+- Local live stack uses pgserver keeper process; production should use managed PostgreSQL + the Compose/proxy configs in `deploy/`.
+- Rotate the OpenCode Go key shared in chat, and mint fresh Loop keys, before real deployment.

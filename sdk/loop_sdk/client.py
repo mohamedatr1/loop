@@ -1,17 +1,34 @@
 """LoopClient: bounded-queue, retrying, idempotent telemetry client.
 
-Delivery semantics (honest):
-- Events live in an in-memory bounded queue until flush() succeeds. Nothing
-  is durable merely because record_* was called.
-- flush() returning normally (strict mode) means the server acknowledged
-  persistence (acknowledged_persistence=true) for the flushed batch.
-- best_effort: flush failures increment dropped_events and never raise into
-  application code paths except explicit flush()/close(strict) calls.
-- strict: flush()/close() raise LoopDeliveryError on failure after retries.
-SDK code never swallows exceptions raised by the instrumented application.
+Delivery semantics (explicit — three distinct states):
+1. Queued locally: recorded in memory (best_effort) and, in strict mode
+   with spool_dir configured, persisted to a crash-safe on-disk spool.
+2. Sent to the server: an HTTP attempt was made (may be retried).
+3. Acknowledged as persisted: the server responded with
+   acknowledged_persistence=true AFTER its transactional commit. Only then
+   is a batch removed from the queue/spool. An HTTP response alone, or a
+   send without acknowledgement, is never treated as success.
+
+Guarantees:
+- At-least-once delivery with stable batch identity: each batch gets a
+  batch_id at creation, reused as the ingestion idempotency_key across all
+  retries, requeues, and spool recoveries. The server deduplicates by
+  client_event_id, so re-delivery cannot duplicate persisted events.
+  Exactly-once is NOT claimed.
+- strict: a batch is NEVER discarded before acknowledgement. flush()/close()
+  raise LoopDeliveryError on failure and the batch stays queued (and in the
+  spool, when configured, surviving process death). Queue-full in strict
+  raises backpressure instead of dropping.
+- best_effort: after retries are exhausted a batch may be dropped ONLY by
+  the documented policy: dropped_events/dropped_batches counters increase
+  and last_delivery_error records the reason. Dropped data is never
+  reported as delivered.
+- The background worker never dies on delivery exceptions; failures are
+  retried with bounded backoff. SDK code never swallows exceptions raised
+  by the instrumented application.
 """
 from __future__ import annotations
-import hashlib, json, logging, random, threading, time, uuid
+import hashlib, json, logging, os, random, threading, time, uuid
 from collections import deque
 from typing import Any, Callable, Optional
 
@@ -56,18 +73,24 @@ def run_guarded(handler: Callable, tools: GuardedTools):
 
 
 class _Batch:
-    __slots__ = ("execution", "events")
+    __slots__ = ("execution", "events", "batch_id", "attempts", "spool_path")
 
-    def __init__(self, execution, events):
+    def __init__(self, execution, events, batch_id: str | None = None):
         self.execution = execution
         self.events = events
+        # Stable identity: created once, survives retries/requeues/restarts;
+        # used as the ingestion idempotency_key on every attempt.
+        self.batch_id = batch_id or uuid.uuid4().hex
+        self.attempts = 0
+        self.spool_path = None
 
 
 class LoopClient:
     def __init__(self, base_url: str, api_key: str, project_id: str, *,
                  mode: str = "best_effort", max_queue: int = 1000, flush_interval: float = 1.0,
                  timeout: float = 10.0, max_retries: int = 3, sample_rate: float = 1.0,
-                 transport: httpx.BaseTransport | None = None, background: bool = True):
+                 transport: httpx.BaseTransport | None = None, background: bool = True,
+                 spool_dir: str | None = None, max_spool_bytes: int = 64 * 1024 * 1024):
         if mode not in ("best_effort", "strict"):
             raise ValueError("mode must be best_effort|strict")
         self.base_url = base_url.rstrip("/")
@@ -84,16 +107,100 @@ class LoopClient:
         self._lock = threading.Lock()
         self._closed = False
         self.dropped_events = 0
+        self.dropped_batches = 0
         self.delivered_events = 0
+        self.last_delivery_error: str | None = None
+        self.spool_corrupt_count = 0
+        self._spool_dir = spool_dir
+        self._max_spool_bytes = max_spool_bytes
+        self._spool_bytes = 0
+        if spool_dir:
+            os.makedirs(spool_dir, exist_ok=True)
+            self._recover_spool()
         self._thread = None
         if background:
             self._thread = threading.Thread(target=self._worker, daemon=True, name="loop-flush")
             self._thread.start()
 
-    # -- internal send with retry/backoff --
+    # -- persistent spool (strict crash-safety) --
+    def _recover_spool(self):
+        assert self._spool_dir
+        recovered = []
+        for name in sorted(os.listdir(self._spool_dir)):
+            if not name.endswith(".json"):
+                continue
+            path = os.path.join(self._spool_dir, name)
+            try:
+                with open(path, "rb") as f:
+                    raw = f.read()
+                obj = json.loads(raw.decode())
+                batch_id = obj["batch_id"]
+                if batch_id + ".json" != name or not isinstance(obj["execution"], dict) or not isinstance(obj["events"], list):
+                    raise ValueError("schema mismatch")
+                batch = _Batch(obj["execution"], obj["events"], batch_id=batch_id)
+                batch.spool_path = path
+                self._spool_bytes += len(raw)
+                recovered.append(batch)
+            except Exception as e:
+                corrupt_dir = os.path.join(self._spool_dir, "corrupt")
+                os.makedirs(corrupt_dir, exist_ok=True)
+                dest = os.path.join(corrupt_dir, f"{name}.corrupt-{int(time.time())}")
+                try:
+                    os.replace(path, dest)
+                except OSError:
+                    pass
+                self.spool_corrupt_count += 1
+                log.error("loop spool file corrupt, preserved at %s: %s", dest, e)
+        self._queue.extend(recovered)
+        if recovered:
+            log.info("loop spool recovered %d pending batch(es)", len(recovered))
+
+    def _spool_write(self, batch: _Batch) -> int:
+        assert self._spool_dir
+        payload = json.dumps({"batch_id": batch.batch_id, "execution": batch.execution,
+                              "events": batch.events}).encode()
+        if self._spool_bytes + len(payload) > self._max_spool_bytes:
+            raise LoopDeliveryError("spool quota exceeded (backpressure; nothing dropped)")
+        final = os.path.join(self._spool_dir, f"{batch.batch_id}.json")
+        tmp = final + f".tmp-{os.getpid()}-{threading.get_ident()}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, final)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        batch.spool_path = final
+        self._spool_bytes += len(payload)
+        return len(payload)
+
+    def _spool_remove(self, batch: _Batch):
+        if batch.spool_path:
+            try:
+                size = os.path.getsize(batch.spool_path)
+                os.unlink(batch.spool_path)
+                self._spool_bytes = max(0, self._spool_bytes - size)
+            except OSError:
+                pass
+            batch.spool_path = None
+
+    def _drop_batch(self, batch: _Batch, reason: str):
+        self.dropped_events += len(batch.events)
+        self.dropped_batches += 1
+        self.last_delivery_error = reason
+        self._spool_remove(batch)
+        log.warning("loop dropping batch %s (%d events): %s", batch.batch_id[:8], len(batch.events), reason)
+
+    # -- internal send with retry/backoff (stable idempotency key) --
     def _send(self, batch: _Batch) -> bool:
         url = f"{self.base_url}/v1/projects/{self.project_id}/executions/ingest"
-        body = {"idempotency_key": str(uuid.uuid4()), "execution": batch.execution, "events": batch.events}
+        body = {"idempotency_key": batch.batch_id, "execution": batch.execution, "events": batch.events}
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         last_err = None
         for attempt in range(self.max_retries + 1):
@@ -113,6 +220,7 @@ class LoopClient:
                 last_err = e
             if attempt < self.max_retries:
                 time.sleep(min(2.0, 0.1 * (2 ** attempt)) + random.uniform(0, 0.05))
+        self.last_delivery_error = str(last_err)
         if self.mode == "strict":
             raise LoopDeliveryError(f"delivery failed after {self.max_retries} retries: {last_err}") from last_err
         log.warning("loop delivery failed (best_effort): %s", last_err)
@@ -123,46 +231,90 @@ class LoopClient:
             if self._closed:
                 raise LoopDeliveryError("client closed")
             if len(self._queue) >= self.max_queue:
-                # Backpressure: drop oldest in best_effort, raise in strict.
                 if self.mode == "strict":
                     raise LoopDeliveryError("queue full (strict mode backpressure)")
                 dropped = self._queue.popleft()
-                self.dropped_events += len(dropped.events)
-                log.warning("loop queue full; dropped oldest batch (%d events)", len(dropped.events))
+                self._drop_batch(dropped, "queue saturation (best_effort policy)")
+            if self._spool_dir:
+                try:
+                    self._spool_write(batch)
+                except LoopDeliveryError:
+                    if self.mode == "strict":
+                        raise
+                    # best_effort + spool full: drop oldest spooled batch to make room
+                    if self._queue:
+                        oldest = self._queue.popleft()
+                        self._drop_batch(oldest, "spool quota (best_effort policy)")
+                        self._spool_write(batch)
+                    else:
+                        raise LoopDeliveryError("spool quota exceeded")
             self._queue.append(batch)
+
+    def _deliver_head(self) -> bool:
+        """Attempt delivery of the head batch. True = acknowledged & removed.
+        False = failed; strict retains the batch, best_effort drops it."""
+        with self._lock:
+            if not self._queue:
+                return True
+            batch = self._queue[0]
+        batch.attempts += 1
+        try:
+            ok = self._send(batch)
+        except LoopDeliveryError:
+            ok = False
+        if ok:
+            with self._lock:
+                if self._queue and self._queue[0] is batch:
+                    self._queue.popleft()
+            self.delivered_events += len(batch.events)
+            self._spool_remove(batch)
+            return True
+        if self.mode == "strict":
+            return False  # retained at head (and in spool, if any)
+        with self._lock:
+            if self._queue and self._queue[0] is batch:
+                self._queue.popleft()
+        self._drop_batch(batch, self.last_delivery_error or "delivery failed")
+        return False
 
     def _worker(self):
         while not self._closed:
-            time.sleep(self.flush_interval)
-            self._drain_one()
+            try:
+                self._drain_one()
+            except Exception as e:  # never let the worker die silently
+                log.error("loop worker error (continuing): %s", e)
+            delay = self.flush_interval
+            with self._lock:
+                if self._queue:
+                    delay = min(30.0, self.flush_interval * (2 ** min(self._queue[0].attempts, 5)))
+            time.sleep(delay)
 
     def _drain_one(self):
-        with self._lock:
-            batch = self._queue.popleft() if self._queue else None
-        if batch:
-            if self._send(batch):
-                self.delivered_events += len(batch.events)
+        self._deliver_head()
 
     def flush(self):
-        """Synchronously flush all pending batches. Strict mode raises on failure."""
+        """Synchronously flush all pending batches until acknowledgement.
+        Strict: raises on failure and RETAINS the batch (nothing is lost).
+        Best-effort: drops exhausted batches with counters, never raises."""
         while True:
             with self._lock:
                 if not self._queue:
                     return
-                batch = self._queue.popleft()
-            if self._send(batch):
-                self.delivered_events += len(batch.events)
-            elif self.mode == "strict":
-                raise LoopDeliveryError("flush failed in strict mode")
+                head = self._queue[0]
+            if not self._deliver_head():
+                if self.mode == "strict":
+                    raise LoopDeliveryError(
+                        f"flush failed; batch {head.batch_id} retained in queue"
+                        + (" and spool" if self._spool_dir else " (in-memory only; configure spool_dir for crash safety)"))
 
     def close(self):
-        # Mark closed only after attempting final flush of queued data.
-        try:
-            self.flush()
-        finally:
-            self._closed = True
-            if self._thread:
-                self._thread.join(timeout=self.timeout + 1)
+        """Flush, then stop the worker. In strict mode a failed flush raises
+        and the client stays open (batches retained / spooled) so the caller
+        can retry close() after connectivity returns."""
+        self.flush()
+        self._closed = True
+        if self._thread:
+            self._thread.join(timeout=self.timeout + 1)
 
     def __enter__(self):
         return self

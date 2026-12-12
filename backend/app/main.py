@@ -18,7 +18,8 @@ from .security import audit, check_rate, get_credential, hash_key, hash_password
 from . import evaluators as ev_engine
 from .replay import compare_executions, live_simulation, recorded_replay
 from .gates import evaluate_gate
-from .storage import make_storage, maybe_offload, resolve
+from .storage import contains_reserved_ref, make_storage, maybe_offload, resolve
+from .netguard import is_blocked_destination
 from .judge import run_judge
 
 import time as _time_mod
@@ -36,7 +37,7 @@ PRICING_PER_1M = {"gpt-4o-mini": (0.15, 0.60), "gpt-4o": (2.50, 10.0), "claude-3
 
 def execution_to_dict(e: models.Execution, storage=None) -> dict:
     def _r(v):
-        return resolve(v, storage) if storage is not None else v
+        return resolve(v, storage, expected_ns=f"project:{e.project_id}") if storage is not None else v
     return {"id": e.id, "external_id": e.external_id, "project_id": e.project_id,
             "agent_name": e.agent_name, "agent_version": e.agent_version, "model": e.model,
             "environment_name": e.environment_name, "status": e.status,
@@ -72,13 +73,57 @@ def get_execution(db: Session, project_id: str, execution_id: str) -> models.Exe
 def events_for(db: Session, execution_id: str, storage=None) -> list[dict]:
     rows = (db.query(models.Event).filter_by(execution_id=execution_id)
             .order_by(models.Event.sequence_no).all())
+    expected_ns = None
+    if storage is not None:
+        ex = db.query(models.Execution).filter_by(id=execution_id).first()
+        if ex is not None:
+            expected_ns = f"project:{ex.project_id}"
     out = []
     for r in rows:
         d = event_to_dict(r)
         if storage is not None:
-            d["payload"] = resolve(d["payload"], storage)
+            d["payload"] = resolve(d["payload"], storage, expected_ns=expected_ns)
         out.append(d)
     return out
+
+
+def _collect_refs(obj, out: list) -> None:
+    """Collect (ns, sha256) storage refs from a STORED payload shape."""
+    if isinstance(obj, dict):
+        v2 = obj.get("__loop_ref_v2__")
+        if isinstance(v2, dict) and isinstance(v2.get("sha256"), str):
+            out.append((v2.get("ns") or "project:default", v2["sha256"]))
+            return
+        legacy = obj.get("__loop_ref__")
+        if isinstance(legacy, str):
+            out.append((None, legacy))  # None ns = legacy layout
+            return
+        for v in obj.values():
+            _collect_refs(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _collect_refs(v, out)
+
+
+def _delete_refs(storage, refs: list) -> int:
+    deleted = 0
+    for ns, sha in refs:
+        try:
+            if ns is None:
+                if hasattr(storage, "get_legacy"):
+                    # legacy layout: delete via ns-scoped path is impossible;
+                    # remove through internal helper by treating as default-ns file check
+                    from .storage import LocalFileStorage as _LFS
+                    if isinstance(storage, _LFS):
+                        p = storage._legacy_path_for(sha)
+                        if p.exists() and not p.is_symlink():
+                            p.unlink(); deleted += 1
+                continue
+            if storage.delete(sha, ns=ns):
+                deleted += 1
+        except Exception as e:
+            log.warning("blob cleanup failed for a stored reference: %s", type(e).__name__)
+    return deleted
 
 
 # ---------- request schemas ----------
@@ -612,6 +657,13 @@ def create_app(engine=None) -> FastAPI:
         ds_ids = [d for (d,) in db.query(models.Dataset.id).filter_by(project_id=project_id).all()]
         dv_ids = [v for (v,) in db.query(models.DatasetVersion.id).filter(models.DatasetVersion.dataset_id.in_(ds_ids)).all()] if ds_ids else []
         run_ids = [r for (r,) in db.query(models.EvaluationRun.id).filter_by(project_id=project_id).all()]
+        blob_refs: list = []
+        for r in db.query(models.Execution).filter_by(project_id=project_id).all():
+            for field in (r.output, r.input_data, r.error):
+                _collect_refs(field, blob_refs)
+        if exec_ids:
+            for (payload,) in db.query(models.Event.payload).filter(models.Event.execution_id.in_(exec_ids)).all():
+                _collect_refs(payload, blob_refs)
         counts = {}
 
         def _del(label, query):
@@ -639,6 +691,7 @@ def create_app(engine=None) -> FastAPI:
         _del("audit_logs", db.query(models.AuditLog).filter_by(project_id=project_id))
         db.delete(p)
         db.commit()
+        counts["blobs_deleted"] = _delete_refs(app.state.storage, blob_refs)
         return {"deleted": True, "project_id": project_id, "counts": counts}
 
     # ---------- environments & agents ----------
@@ -730,7 +783,9 @@ def create_app(engine=None) -> FastAPI:
                                          model=meta.get("model"), environment_name=meta.get("environment_name", "dev"),
                                          status="running", started_at=datetime.now(timezone.utc))
             try:
-                execution.input_data = maybe_offload(redact(meta.get("input"), proj.capture_policy), app.state.storage, settings.offload_threshold_bytes) if meta.get("input") is not None else None
+                if meta.get("input") is not None and contains_reserved_ref(meta.get("input")):
+                    raise HTTPException(422, detail={"error": {"code": "validation", "message": "reserved storage reference field in user payload"}})
+                execution.input_data = maybe_offload(redact(meta.get("input"), proj.capture_policy), app.state.storage, settings.offload_threshold_bytes, ns=f"project:{project_id}") if meta.get("input") is not None else None
             except RedactionError as e:
                 raise HTTPException(422, detail={"error": {"code": "redaction_failed", "message": str(e)}})
             if execution.input_data is not None:
@@ -755,10 +810,15 @@ def create_app(engine=None) -> FastAPI:
                 reason = f"sequence_no {ev.sequence_no} already used with different client_event_id"
             payload = None
             if not reason:
+                redacted = None
                 try:
-                    payload = maybe_offload(redact(ev.payload, proj.capture_policy), storage, threshold)
+                    redacted = redact(ev.payload, proj.capture_policy)
                 except RedactionError as e:
                     reason = f"redaction failed: {e}"
+                if not reason and contains_reserved_ref(redacted):
+                    reason = "reserved storage reference field in user payload"
+                if not reason:
+                    payload = maybe_offload(redacted, storage, threshold, ns=f"project:{project_id}")
             if reason:
                 db.add(models.Quarantine(project_id=project_id, client_event_id=ev.client_event_id, reason=reason, raw={"type": ev.type, "sequence_no": ev.sequence_no}))
                 quarantined.append({"client_event_id": ev.client_event_id, "reason": reason})
@@ -767,7 +827,7 @@ def create_app(engine=None) -> FastAPI:
                                 sequence_no=ev.sequence_no, type=ev.type, span_id=ev.span_id, parent_span_id=ev.parent_span_id,
                                 name=ev.name, payload=payload or {}))
             accepted += 1
-            logic = resolve(payload, storage) if payload is not None else {}
+            logic = resolve(payload, storage, expected_ns=f"project:{project_id}") if payload is not None else {}
             if ev.span_id and ev.type in ("span.start", "span.finish"):
                 span = batch_spans.get(ev.span_id) or db.query(models.Span).filter_by(execution_id=execution.id, span_id=ev.span_id).first()
                 if not span:
@@ -788,8 +848,8 @@ def create_app(engine=None) -> FastAPI:
                         execution.cost_estimated = True
             if ev.type == "execution.finish":
                 execution.status = (logic or {}).get("status", "finished")
-                execution.output = maybe_offload((logic or {}).get("output"), storage, threshold)
-                execution.error = maybe_offload((logic or {}).get("error"), storage, threshold)
+                execution.output = maybe_offload((logic or {}).get("output"), storage, threshold, ns=f"project:{project_id}")
+                execution.error = maybe_offload((logic or {}).get("error"), storage, threshold, ns=f"project:{project_id}")
                 if (logic or {}).get("duration_ms") is not None:
                     execution.duration_ms = float(logic["duration_ms"])
                 execution.finished_at = datetime.now(timezone.utc)
@@ -846,7 +906,7 @@ def create_app(engine=None) -> FastAPI:
         evs = []
         for r in rows:
             d = event_to_dict(r)
-            d["payload"] = resolve(d["payload"], app.state.storage)
+            d["payload"] = resolve(d["payload"], app.state.storage, expected_ns=f"project:{project_id}")
             evs.append(d)
         return {"events": evs, "count": len(rows)}
 
@@ -1000,6 +1060,12 @@ def create_app(engine=None) -> FastAPI:
                 raise HTTPException(422, detail={"error": {"code": "validation", "message": f"unknown evaluator {s.get('type')}; known: {ev_engine.KNOWN_TYPES + ['llm_judge']}"}})
         cases: list[models.TestCase] = []
         if req.dataset_version_id:
+            owned = (db.query(models.DatasetVersion)
+                     .join(models.Dataset, models.DatasetVersion.dataset_id == models.Dataset.id)
+                     .filter(models.DatasetVersion.id == req.dataset_version_id,
+                             models.Dataset.project_id == project_id).first())
+            if not owned:
+                raise HTTPException(404, detail={"error": {"code": "not_found", "message": "dataset version not found in this project"}})
             cases = db.query(models.TestCase).filter_by(dataset_version_id=req.dataset_version_id).all()
             if not cases and not req.execution_ids:
                 raise HTTPException(422, detail={"error": {"code": "validation", "message": "dataset version has no cases and no executions supplied"}})
@@ -1172,6 +1238,8 @@ def create_app(engine=None) -> FastAPI:
             raise HTTPException(403, detail={"error": {"code": "forbidden", "message": "webhook config requires owner/admin"}})
         if req.url and not (req.url.startswith("https://") or req.url.startswith("http://")):
             raise HTTPException(422, detail={"error": {"code": "validation", "message": "url must be http(s)"}})
+        if req.url and is_blocked_destination(req.url):
+            raise HTTPException(422, detail={"error": {"code": "validation", "message": "destination not allowed (private/reserved addresses are blocked; set LOOP_ALLOW_PRIVATE_DESTINATIONS=true for local dev)"}})
         proj = get_project_or_404(db, project_id)
         proj.webhook_url = req.url or None
         if req.secret is not None:
@@ -1268,14 +1336,23 @@ def create_app(engine=None) -> FastAPI:
         cutoff = datetime.now(timezone.utc) - timedelta(days=proj.retention_days)
         rows = db.query(models.Execution).filter(models.Execution.project_id == project_id, models.Execution.created_at < cutoff).all()
         ids = [r.id for r in rows]
+        blobs_deleted = 0
         if not req.dry_run:
+            refs: list = []
+            for r in rows:
+                for field in (r.output, r.input_data, r.error):
+                    _collect_refs(field, refs)
+            if ids:
+                for (payload,) in db.query(models.Event.payload).filter(models.Event.execution_id.in_(ids)).all():
+                    _collect_refs(payload, refs)
             for eid in ids:
                 db.query(models.Event).filter_by(execution_id=eid).delete()
                 db.query(models.Span).filter_by(execution_id=eid).delete()
                 db.query(models.Execution).filter_by(id=eid).delete()
             audit(db, project_id, cred, "retention.run", project_id, {"deleted": len(ids), "cutoff": cutoff.isoformat()})
             db.commit()
-        return {"dry_run": req.dry_run, "would_delete_or_deleted": len(ids), "cutoff": cutoff.isoformat(), "retention_days": proj.retention_days}
+            blobs_deleted = _delete_refs(app.state.storage, refs)
+        return {"dry_run": req.dry_run, "would_delete_or_deleted": len(ids), "cutoff": cutoff.isoformat(), "retention_days": proj.retention_days, "blobs_deleted": blobs_deleted}
 
     @app.get("/v1/projects/{project_id}/audit")
     def get_audit(project_id: str, cred: models.ApiCredential = Depends(get_credential), db: Session = Depends(db_dep), limit: int = Query(100, ge=1, le=500)):
@@ -1293,6 +1370,8 @@ def _notify_webhook(app, proj: models.Project, payload: dict) -> dict:
     import httpx as _httpx
     if not proj.webhook_url:
         return {"configured": False}
+    if is_blocked_destination(proj.webhook_url):
+        return {"configured": True, "delivered": False, "error": "destination_blocked"}
     body = json.dumps(payload, default=str).encode()
     headers = {"Content-Type": "application/json"}
     if proj.webhook_secret:

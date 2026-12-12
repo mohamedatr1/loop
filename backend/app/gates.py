@@ -53,6 +53,13 @@ def evaluate_gate(config: dict, candidate_run: dict | None, baseline_run: dict |
     if cfg.get("min_samples") is not None:
         n = metrics.get("sample_count", 0)
         checks.append({"check": "min_samples", "passed": n >= cfg["min_samples"], "actual": n, "threshold": cfg["min_samples"]})
+    # An AI judge alone can never pass a gate: security-relevant decisions
+    # require deterministic evidence. Judge-only runs fail closed.
+    ran = set(metrics.get("evaluators_run") or [])
+    deterministic = ran - {"llm_judge"}
+    if ran and not deterministic:
+        fail("judge-only evaluation cannot pass a quality gate (deterministic evaluators required)")
+
     required = cfg.get("required_evaluators") or []
     present = set(metrics.get("evaluators_run") or [])
     for r in required:

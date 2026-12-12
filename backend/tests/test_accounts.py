@@ -63,7 +63,8 @@ def test_security_headers(client):
     assert "frame-ancestors 'none'" in r.headers.get("content-security-policy", "")
 
 
-def test_webhook_signed_on_gate(client, boot):
+def test_webhook_signed_on_gate(client, boot, monkeypatch):
+    monkeypatch.setenv("LOOP_ALLOW_PRIVATE_DESTINATIONS", "true")  # fake hook host in tests
     pid, H = boot["project_id"], boot["headers"]
     captured = {}
 

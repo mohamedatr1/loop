@@ -120,8 +120,10 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 
 | Command | Result |
 |---|---|
-| `python -m pytest backend/tests sdk/tests -q` | **50 passed** (SQLite; incl. reset/search/register-rate-limit tests) |
-| `python scripts/run_postgres_tests.py` | **49 passed** on PostgreSQL 16.2 (pgserver; no Docker; +1 register-limit test since) |
+| `python -m pytest backend/tests sdk/tests -q` | **68 passed** (SQLite; incl. storage-security + hardening suites) |
+| `python scripts/run_postgres_tests.py` | **68 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
+| SDK reliability | Python 16 tests (stable IDs, strict retention, spool kill/corruption recovery); TS 8 tests (parity) |
+| Storage security | traversal/forgery/cross-tenant/symlink regressions pass; reserved refs quarantined |
 | Dependency audits | frontend npm audit **0 vulnerabilities** (Next 16.5/React 19), sdk-ts 0, pip-audit clean |
 | GitHub Actions CI | test + frontend/audit + Docker builds + browser-E2E jobs (`.github/workflows/ci.yml`); Dependabot weekly |
 | Visual dataset editor + Audit view + Forgot-password UI | Verified live in browser E2E (below) |

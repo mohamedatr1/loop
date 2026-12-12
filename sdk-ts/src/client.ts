@@ -1,14 +1,27 @@
 /**
  * Loop TypeScript SDK.
  *
- * Delivery semantics (honest, mirrors the Python SDK):
- * - Events live in a bounded in-memory queue until flush() succeeds.
- *   Nothing is durable merely because a record call happened.
- * - flush() resolving in "strict" mode means the server acknowledged
- *   persistence for the batch (acknowledged_persistence = true).
- * - "best_effort" mode never throws into application code from flush()
- *   except an explicit close({strict:true}) style call; use mode:"strict"
- *   when you need that guarantee.
+ * Delivery semantics (explicit; mirrors the Python SDK):
+ * 1. Queued locally — in a bounded in-memory queue. Nothing is durable
+ *    merely because a record call happened.
+ * 2. Sent to the server — an HTTP attempt (retried with backoff).
+ * 3. Acknowledged as persisted — only when the server confirms
+ *    acknowledged_persistence=true after its transactional commit.
+ *    Only then is a batch removed from the queue.
+ *
+ * - Stable batch identity: each batch gets a batchId at enqueue time,
+ *   reused as the ingestion idempotency_key on every retry. The server
+ *   deduplicates by client_event_id, so re-delivery cannot duplicate
+ *   persisted events. Exactly-once is NOT claimed.
+ * - strict: a batch is never discarded before acknowledgement. flush()
+ *   and close() throw on failure and the batch stays queued. NOTE the
+ *   narrower contract vs the Python SDK: the TS queue is in-memory only
+ *   (no crash spool) — a process kill loses queued batches. For
+ *   crash-safe strict delivery use the Python SDK with spool_dir.
+ * - best_effort: exhausted batches are dropped only by the documented
+ *   policy, counted in droppedEvents/droppedBatches with
+ *   lastDeliveryError as the reason. Dropped data is never reported
+ *   as delivered.
  */
 
 export type DeliveryMode = "best_effort" | "strict";
@@ -25,8 +38,12 @@ export interface LoopClientOptions {
 }
 
 interface Batch {
+  /** Stable identity created once per batch; reused as the ingestion
+   *  idempotency_key across every retry/requeue (never regenerated). */
+  batchId: string;
   execution: Record<string, unknown>;
   events: LoopEvent[];
+  attempts: number;
 }
 
 export interface LoopEvent {
@@ -59,6 +76,8 @@ export class LoopClient {
   readonly mode: DeliveryMode;
   deliveredEvents = 0;
   droppedEvents = 0;
+  droppedBatches = 0;
+  lastDeliveryError: string | null = null;
   private queue: Batch[] = [];
   private readonly maxQueue: number;
   private readonly timeoutMs: number;
@@ -80,14 +99,22 @@ export class LoopClient {
       if (this.mode === "strict") throw new LoopDeliveryError("queue full (strict mode backpressure)");
       const dropped = this.queue.shift()!;
       this.droppedEvents += dropped.events.length;
+      this.droppedBatches += 1;
+      this.lastDeliveryError = "queue saturation (best_effort policy)";
     }
     this.queue.push(batch);
+  }
+
+  private dropBatch(batch: Batch, reason: string): void {
+    this.droppedEvents += batch.events.length;
+    this.droppedBatches += 1;
+    this.lastDeliveryError = reason;
   }
 
   private async send(batch: Batch): Promise<boolean> {
     const url = `${this.opts.baseUrl.replace(/\/$/, "")}/v1/projects/${this.opts.projectId}/executions/ingest`;
     const body = JSON.stringify({
-      idempotency_key: uuid(),
+      idempotency_key: batch.batchId,
       execution: batch.execution,
       events: batch.events,
     });
@@ -113,26 +140,49 @@ export class LoopClient {
       }
       if (attempt < this.maxRetries) await sleep(Math.min(1000, 100 * 2 ** attempt) + Math.random() * 50);
     }
+    this.lastDeliveryError = String(lastErr);
     if (this.mode === "strict") {
       throw new LoopDeliveryError(`delivery failed after ${this.maxRetries} retries: ${String(lastErr)}`);
     }
     return false;
   }
 
+  /**
+   * Deliver from the head of the queue. A batch is removed ONLY after the
+   * server acknowledges persistence. Strict: on failure the batch stays
+   * queued and flush() throws. Best-effort: exhausted batches are dropped
+   * with counters (never reported as delivered).
+   */
   async flush(): Promise<void> {
     while (this.queue.length > 0) {
-      const batch = this.queue.shift()!;
-      if (await this.send(batch)) this.deliveredEvents += batch.events.length;
-      else if (this.mode === "strict") throw new LoopDeliveryError("flush failed in strict mode");
+      const batch = this.queue[0];
+      batch.attempts += 1;
+      let ok = false;
+      try {
+        ok = await this.send(batch);
+      } catch (e) {
+        if (this.mode === "strict") {
+          throw new LoopDeliveryError(`flush failed; batch ${batch.batchId} retained in queue: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        ok = false;
+      }
+      if (ok) {
+        this.queue.shift();
+        this.deliveredEvents += batch.events.length;
+      } else if (this.mode === "strict") {
+        throw new LoopDeliveryError(`flush failed; batch ${batch.batchId} retained in queue (in-memory only; the TS SDK has no crash spool)`);
+      } else {
+        this.queue.shift();
+        this.dropBatch(batch, this.lastDeliveryError || "delivery failed");
+      }
     }
   }
 
+  /** Strict: a failed flush throws and the client stays OPEN (batches
+   *  retained) so close() can be retried. Best-effort never throws. */
   async close(): Promise<void> {
-    try {
-      await this.flush();
-    } finally {
-      this.closed = true;
-    }
+    await this.flush();
+    this.closed = true;
   }
 
   /**
@@ -202,6 +252,8 @@ export class ExecutionContext {
 
   enqueueBatch(): void {
     (this.client as unknown as { enqueue(b: Batch): void }).enqueue({
+      batchId: uuid(),
+      attempts: 0,
       execution: {
         external_id: this.externalId,
         agent_name: this.name,

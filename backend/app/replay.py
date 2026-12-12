@@ -11,8 +11,28 @@ from __future__ import annotations
 import copy
 
 
+def _malformation_warnings(events: list) -> list:
+    warnings = []
+    for i, e in enumerate(events):
+        if not isinstance(e, dict):
+            warnings.append(f"event {i}: not an object")
+            continue
+        if not isinstance(e.get("sequence_no"), int):
+            warnings.append(f"event {i}: missing/invalid sequence_no")
+        if not isinstance(e.get("type"), str) or not e.get("type"):
+            warnings.append(f"event {i}: missing/invalid type")
+        if e.get("payload") is not None and not isinstance(e.get("payload"), dict):
+            warnings.append(f"event {i}: payload is not an object")
+    seqs = [e.get("sequence_no") for e in events if isinstance(e, dict) and isinstance(e.get("sequence_no"), int)]
+    if len(seqs) != len(set(seqs)):
+        warnings.append("duplicate sequence_no values present")
+    return warnings
+
+
 def recorded_replay(events: list) -> dict:
-    ordered = sorted(events, key=lambda e: e.get("sequence_no", 0))
+    warnings = _malformation_warnings(events)
+    ordered = sorted((e for e in events if isinstance(e, dict)),
+                     key=lambda e: e.get("sequence_no") if isinstance(e.get("sequence_no"), int) else 0)
     steps, tool_calls, model_calls, errors = [], 0, 0, 0
     for e in ordered:
         p = e.get("payload") or {}
@@ -28,7 +48,7 @@ def recorded_replay(events: list) -> dict:
                       "payload_summary": _summarize(p)})
     return {"mode": "recorded", "side_effects": "none", "steps": steps,
             "counts": {"tool_calls": tool_calls, "model_calls": model_calls, "errors": errors},
-            "event_count": len(ordered)}
+            "event_count": len(ordered), "warnings": warnings, "degraded": bool(warnings)}
 
 
 def _summarize(p: dict) -> dict:
@@ -45,9 +65,24 @@ def live_simulation(events: list, config: dict) -> dict:
     """Controlled simulation with allowlist + budgets. Tools not allowlisted
     are mocked from recorded responses when available, else blocked."""
     allow = set(config.get("tool_allowlist") or [])
+    dest_allow = set(config.get("destination_allowlist") or [])
     max_steps = int(config.get("max_steps") or 1000)
     max_tokens = config.get("max_token_budget")
-    ordered = sorted(events, key=lambda e: e.get("sequence_no", 0))[:max_steps]
+    warnings = _malformation_warnings(events)
+    # Destination allowlist: hosts captured in recorded payloads that are not
+    # explicitly allowed are reported blocked (simulation makes no calls).
+    blocked_dests = set()
+    for e in events:
+        p = e.get("payload") or {}
+        for k in ("destination", "url", "host"):
+            v = p.get(k)
+            if isinstance(v, str) and v:
+                from urllib.parse import urlparse
+                host = urlparse(v).hostname or v
+                if dest_allow and host not in dest_allow:
+                    blocked_dests.add(host)
+    ordered = sorted((e for e in events if isinstance(e, dict)),
+                     key=lambda e: e.get("sequence_no") if isinstance(e.get("sequence_no"), int) else 0)[:max_steps]
     recorded_results = {}
     for e in events:
         p = e.get("payload") or {}
@@ -72,6 +107,8 @@ def live_simulation(events: list, config: dict) -> dict:
     over_budget = max_tokens is not None and tokens > int(max_tokens)
     return {"mode": "live", "simulation": True, "note": "Server-side live mode simulates with recorded outputs; real agent execution runs in the SDK. No external calls were made.",
             "steps": steps, "blocked_tools": blocked, "tokens_used": tokens,
+            "blocked_destinations": sorted(blocked_dests),
+            "warnings": warnings, "degraded": bool(warnings),
             "over_token_budget": over_budget, "external_calls_made": 0}
 
 

@@ -28,3 +28,27 @@ Controls implemented (see app/security.py, app/redaction.py):
 Not claimed: encryption-at-rest is delegated to the DB/volume layer
 (enable pgcrypto / LUKS / cloud KMS per OPERATIONS.md) — Loop does not
 invent cryptography. TLS terminates at the reverse proxy.
+
+## Storage security (v2 references, hardened 2026-12-12)
+
+- Offloaded payloads are referenced server-side only:
+  `{"__loop_ref_v2__": {"v":2, "ns":"project:<id>", "sha256":"<64hex>", "size":<int>}}`.
+  User payloads containing reserved ref fields are quarantined at ingestion.
+- Every key/namespace is validated (exact shape, hex, size bounds) before any
+  filesystem/S3 operation; resolved paths must stay inside the trusted
+  namespace directory; symlinked targets are rejected (`O_NOFOLLOW` where
+  available); writes are atomic (0600 temp + fsync + replace, no overwrite);
+  SHA-256 integrity is verified on every read. Legacy v1 refs are read-only,
+  strictly validated, legacy-namespace only.
+- Cross-tenant ref reuse resolves to a generic error marker, never content.
+- Retention and project deletion delete the blobs they orphan-check via
+  `scripts/cleanup_orphans.py`.
+
+## SSRF policy
+
+Server-initiated fetches (webhooks, LLM judge) refuse destinations resolving
+to private/loopback/link-local/reserved addresses unless
+`LOOP_ALLOW_PRIVATE_DESTINATIONS=true` (local dev). DNS is re-checked at
+fetch time; residual DNS-rebinding TOCTOU risk remains — egress-filter in
+production. Judge errors from blocked destinations are indeterminate,
+never passes. Judge-only evaluations can never pass a quality gate.

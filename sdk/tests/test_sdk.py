@@ -82,6 +82,116 @@ def test_guarded_tools():
     assert run_guarded(agent, tools) == ["y"]
 
 
+def test_stable_idempotency_key_across_retries():
+    keys = []
+    calls = {"n": 0}
+    def handler(request):
+        keys.append(json.loads(request.content)["idempotency_key"])
+        calls["n"] += 1
+        if calls["n"] < 3:
+            return httpx.Response(500, text="err")
+        return httpx.Response(200, json={"acknowledged_persistence": True, "accepted": 1})
+    c = LoopClient("http://test", api_key="lp_x", project_id="p1", mode="strict",
+                   transport=httpx.MockTransport(handler), background=False, max_retries=5)
+    with c.execution("agent"):
+        pass
+    c.flush()
+    assert len(keys) == 3 and len(set(keys)) == 1 and keys[0]
+    assert c.delivered_events >= 1
+
+
+def test_strict_retains_batch_on_failure_then_delivers():
+    def boom(request):
+        return httpx.Response(500, text="down")
+    c = LoopClient("http://test", api_key="lp_x", project_id="p1", mode="strict",
+                   transport=httpx.MockTransport(boom), background=False, max_retries=0)
+    with c.execution("agent"):
+        pass
+    with pytest.raises(LoopDeliveryError):
+        c.flush()
+    assert len(c._queue) == 1  # retained, not lost
+    cap = []
+    c._transport = ok_transport(cap)
+    c.flush()
+    assert len(c._queue) == 0 and c.delivered_events >= 1
+
+
+def test_best_effort_drop_counters():
+    def boom(request):
+        return httpx.Response(500, text="down")
+    c = LoopClient("http://test", api_key="lp_x", project_id="p1", mode="best_effort",
+                   transport=httpx.MockTransport(boom), background=False, max_retries=0)
+    with c.execution("agent") as ex:
+        ex.record_tool_call("search", {"q": "x"}, result={})
+    c.flush()  # never raises
+    assert c.delivered_events == 0
+    assert c.dropped_batches == 1 and c.dropped_events >= 3
+    assert c.last_delivery_error is not None
+
+
+def test_spool_recovery_and_corruption(tmp_path):
+    spool = str(tmp_path / "spool")
+    def boom(request):
+        return httpx.Response(500, text="down")
+    c1 = LoopClient("http://test", api_key="lp_x", project_id="p1", mode="strict",
+                    transport=httpx.MockTransport(boom), background=False, max_retries=0, spool_dir=spool)
+    with c1.execution("agent") as ex:
+        ex.output = "precious"
+    batch_id = c1._queue[0].batch_id
+    with pytest.raises(LoopDeliveryError):
+        c1.flush()
+    assert os.path.exists(os.path.join(spool, f"{batch_id}.json"))
+    # simulate crash: abandon c1, new client recovers from spool
+    cap = []
+    c2 = LoopClient("http://test", api_key="lp_x", project_id="p1", mode="strict",
+                    transport=ok_transport(cap), background=False, spool_dir=spool)
+    assert len(c2._queue) == 1 and c2._queue[0].batch_id == batch_id
+    c2.flush()
+    assert cap[0]["idempotency_key"] == batch_id
+    assert not [f for f in os.listdir(spool) if f.endswith(".json")]
+    # corrupt spool file: preserved as evidence, counted, not silently dropped
+    open(os.path.join(spool, "deadbeef.json"), "w").write("{not json")
+    c3 = LoopClient("http://test", api_key="lp_x", project_id="p1", mode="strict",
+                    transport=ok_transport([]), background=False, spool_dir=spool)
+    assert c3.spool_corrupt_count == 1
+    assert os.path.isdir(os.path.join(spool, "corrupt"))
+    assert len(os.listdir(os.path.join(spool, "corrupt"))) == 1
+
+
+def test_spool_survives_process_kill(tmp_path):
+    import subprocess, sys, textwrap
+    spool = str(tmp_path / "spool-kill")
+    script = tmp_path / "killme.py"
+    script.write_text(textwrap.dedent(f'''
+        import os, sys
+        sys.path.insert(0, r"{os.path.join(os.path.dirname(__file__), "..", "..")}")
+        import httpx
+        from loop_sdk import LoopClient
+        def boom(request):
+            return httpx.Response(500, text="down")
+        c = LoopClient("http://test", api_key="lp_x", project_id="p1", mode="strict",
+                       transport=httpx.MockTransport(boom), background=False, max_retries=0, spool_dir=r"{spool}")
+        with c.execution("agent") as ex:
+            ex.output = "survive-me"
+        print(c._queue[0].batch_id, flush=True)
+        os._exit(7)  # hard kill: no cleanup handlers run
+    '''))
+    sdk_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    script.write_text(script.read_text().replace(
+        os.path.join(os.path.dirname(__file__), "..", ".."), sdk_root))
+    proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 7, proc.stderr
+    batch_id = proc.stdout.strip().splitlines()[-1].strip()
+    files = [f for f in os.listdir(spool) if f.endswith(".json")]
+    assert files == [f"{batch_id}.json"]
+    cap = []
+    c2 = LoopClient("http://test", api_key="lp_x", project_id="p1", mode="strict",
+                    transport=ok_transport(cap), background=False, spool_dir=spool)
+    c2.flush()
+    assert cap[0]["idempotency_key"] == batch_id
+    assert cap[0]["events"][-1]["payload"].get("output") == "survive-me"
+
+
 def test_fake_provider_deterministic():
     p = FakeProvider([{"content": "a"}, {"content": "b"}])
     assert p.complete([])["content"] == "a"

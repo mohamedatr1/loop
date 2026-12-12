@@ -70,7 +70,8 @@ def test_schedules_and_run_due(client, boot):
     assert client.delete(f"/v1/projects/{pid}/schedules/{sid}", headers=H).status_code == 200
 
 
-def test_evaluation_completed_webhook(client, boot):
+def test_evaluation_completed_webhook(client, boot, monkeypatch):
+    monkeypatch.setenv("LOOP_ALLOW_PRIVATE_DESTINATIONS", "true")  # fake hook host in tests
     pid, H = boot["project_id"], boot["headers"]
     captured = {}
     def handler(request: httpx.Request):

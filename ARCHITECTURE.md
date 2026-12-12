@@ -27,3 +27,24 @@ providers}.py; frontend/app/*.
 
 Versioning: API under /v1; event schema_version field required; unknown
 versions quarantined with explicit errors, never silently coerced.
+
+## Delivery semantics (SDKs) — explicit contract
+
+Three states per batch: **queued locally → sent (attempted) → acknowledged
+as persisted**. Only server `acknowledged_persistence=true` (issued after
+the ingestion transaction commits) removes a batch.
+
+- **Stable batch identity**: `batch_id` minted at enqueue, reused as the
+  ingestion `idempotency_key` on every attempt/requeue/recovery. Server
+  deduplicates by `client_event_id`. Guarantee: at-least-once transport +
+  server dedupe = effectively-once persisted events. Exactly-once is NOT claimed.
+- **Python strict**: batches are retained until ack; with `spool_dir` they
+  are persisted atomically (fsync, 0600, quota-bounded) and survive process
+  death (verified by hard-kill test). Corrupt spool files are preserved
+  under `corrupt/` and counted — never silently dropped. Queue-full and
+  spool-full raise backpressure in strict mode; nothing is discarded.
+- **Python best-effort**: exhausted batches are dropped only per policy,
+  counted in `dropped_events`/`dropped_batches` with `last_delivery_error`.
+- **TypeScript**: same retain-until-ack semantics in memory (narrower
+  contract: no crash spool — documented in `sdk-ts/src/client.ts`).
+- Worker loops never die on delivery exceptions; bounded backoff applies.

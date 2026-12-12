@@ -30,6 +30,12 @@ Scheduled evaluations: POST /v1/projects/{id}/schedules/run-due from cron, e.g.
 SSO (optional): set LOOP_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET/REDIRECT_URI;
 users sign in via GET /v1/auth/oidc/authorize-url → POST /v1/auth/oidc/callback.
 Pre-flight: python scripts/production_check.py (must show 0 FAIL).
+SDK strict spool: pass spool_dir="/var/lib/loop/spool" (0600 files, quota via
+max_spool_bytes) for crash-safe delivery; corrupt files land in spool/corrupt/.
+SSRF: webhook/judge destinations to private IPs are blocked unless
+LOOP_ALLOW_PRIVATE_DESTINATIONS=true (local dev only). Orphan sweep:
+python scripts/cleanup_orphans.py [--delete]. Pool the payload dir from
+backups: back up LOOP_STORAGE_DIR alongside the DB dump.
 Local live-PostgreSQL stack (no Docker): python scripts/run_live_postgres.py
 (persistent pgdata-live/, writes pg_uri_live.txt), restore with
 scripts/go_live_migrate.py, point DATABASE_URL at the URI, start uvicorn.
