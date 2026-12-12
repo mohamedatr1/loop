@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.3.0 — 2026-12-12
+
+- **Next.js 16.5 + React 19 upgrade** — dependency audits now clean
+  (frontend 0 vulnerabilities, sdk-ts 0, pip-audit clean). Fixed the
+  Next 15+ async `params` change on the trace page.
+- **Enterprise CI** (`.github/workflows/ci.yml`): backend tests, frontend
+  build + `npm audit --audit-level=high`, Docker image builds for backend
+  and frontend, and a full browser-E2E job against PostgreSQL.
+- **Dependabot** weekly updates (pip/npm/Docker/Actions).
+- **Register endpoint rate-limited** (10/min per email, DB-backed).
+- **Accessibility checks** in browser E2E: every form control labelled,
+  every button named, `lang` declared.
+- Production check extended (CI/Dependabot/launchers/artifacts): 0 FAIL.
+
 ## v1.2.0 — 2026-12-12
 
 - **Visual dataset editor** in the dashboard: add test cases with plain

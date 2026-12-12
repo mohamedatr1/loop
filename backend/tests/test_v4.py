@@ -44,6 +44,16 @@ def test_password_reset_flow(iso):
     assert c.post("/v1/auth/login", json={"email": "reset@example.com", "password": "new-password-2"}).status_code == 200
 
 
+def test_register_rate_limited(iso):
+    c = iso
+    codes = []
+    for _ in range(12):
+        r = c.post("/v1/auth/register", json={"email": "flood@example.com", "password": "password-123",
+                                              "org_name": "F", "project_name": "fp"})
+        codes.append(r.status_code)
+    assert 201 in codes and 429 in codes, codes
+
+
 def test_execution_search(client, boot):
     pid, H = boot["project_id"], boot["headers"]
     make_execution(client, boot, "searchable-xyz-1", "find me")

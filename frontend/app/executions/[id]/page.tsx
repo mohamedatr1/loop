@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { api, getProject } from "../../../lib/api";
 
 const KIND: Record<string, string> = {
@@ -10,7 +10,8 @@ const KIND: Record<string, string> = {
   "span.start": "plain", "span.finish": "plain", note: "plain",
 };
 
-export default function TraceDetail({ params }: { params: { id: string } }) {
+export default function TraceDetail({ params }: { params: Promise<{ id: string }> }) {
+  const { id: executionId } = use(params);
   const [ex, setEx] = useState<any>(null);
   const [events, setEvents] = useState<any[]>([]);
   const [err, setErr] = useState("");
@@ -21,8 +22,8 @@ export default function TraceDetail({ params }: { params: { id: string } }) {
   async function load() {
     const p = getProject();
     try {
-      setEx(await api(`/v1/projects/${p}/executions/${params.id}`));
-      const ev = await api(`/v1/projects/${p}/executions/${params.id}/events?limit=1000`);
+      setEx(await api(`/v1/projects/${p}/executions/${executionId}`));
+      const ev = await api(`/v1/projects/${p}/executions/${executionId}/events?limit=1000`);
       setEvents(ev.events);
     } catch (e: any) { setErr(String(e.message || e)); }
   }
@@ -33,7 +34,7 @@ export default function TraceDetail({ params }: { params: { id: string } }) {
     try {
       const r = await api(`/v1/projects/${p}/replays`, {
         method: "POST",
-        body: JSON.stringify({ execution_id: params.id, mode, approved: mode === "live", config: { tool_allowlist: [] } }),
+        body: JSON.stringify({ execution_id: executionId, mode, approved: mode === "live", config: { tool_allowlist: [] } }),
       });
       setReplayResult(r.result);
       setReplayMsg("");
@@ -55,7 +56,7 @@ export default function TraceDetail({ params }: { params: { id: string } }) {
           <button className="btn secondary" onClick={async () => {
             const p = getProject();
             try {
-              const r = await api(`/v1/projects/${p}/executions/${params.id}/promote`, { method: "POST", body: "{}" });
+              const r = await api(`/v1/projects/${p}/executions/${executionId}/promote`, { method: "POST", body: "{}" });
               setPromoteMsg(`Promoted to dataset "${r.dataset_name}" v${r.version_no} as case "${r.case_key}". Open Datasets to see it, or run it from Evaluations.`);
             } catch (e: any) { setPromoteMsg(`Promote failed: ${e.message}`); }
           }}>Promote to dataset</button>

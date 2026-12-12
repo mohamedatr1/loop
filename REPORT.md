@@ -67,9 +67,12 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **49 passed** (SQLite).
+- `python -m pytest backend/tests sdk/tests -q` → **50 passed** (SQLite).
 - `python scripts/run_postgres_tests.py` → **49 passed** on real PostgreSQL
-  16.2 (pgserver cluster, no Docker).
+  16.2 (pgserver cluster, no Docker; register-rate-limit test added after).
+- Dependency audits: frontend (Next 16.5.1/React 19.3.1) 0 vulnerabilities,
+  sdk-ts 0, pip-audit clean on backend requirements.
+- Browser E2E now 16 checks incl. accessibility (labels/buttons/lang).
 - `python scripts/production_check.py` → **0 FAIL** against the live local
   production-style `.env` (generated secret, registration posture explicit).
 - Real-data seeding (`scripts/seed_real_data.py`): 4 fresh live

@@ -99,6 +99,17 @@ with sync_playwright() as p:
     page.wait_for_selector("text=Audit activity", timeout=20000)
     check("settings shows audit activity", "Audit activity" in page.inner_text("body"))
 
+    # Accessibility smoke: every form control labelled, every button named.
+    a11y = page.evaluate("""() => {
+      const unlabeled = [...document.querySelectorAll('input,select,textarea')]
+        .filter(el => !(el.id && document.querySelector(`label[for="${el.id}"]`)) && !el.getAttribute('aria-label'));
+      const nameless = [...document.querySelectorAll('button')].filter(b => !b.innerText.trim());
+      return { unlabeled: unlabeled.length, nameless: nameless.length, lang: document.documentElement.lang || "" };
+    }""")
+    check("all form controls labelled (a11y)", a11y["unlabeled"] == 0)
+    check("all buttons have discernible text (a11y)", a11y["nameless"] == 0)
+    check("html lang declared (a11y)", a11y["lang"] == "en")
+
     browser.close()
 
 print("BROWSER E2E:", "FAILED " + str(failures) if failures else "ALL PASS")

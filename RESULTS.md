@@ -120,8 +120,10 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 
 | Command | Result |
 |---|---|
-| `python -m pytest backend/tests sdk/tests -q` | **49 passed** (SQLite; incl. reset-flow + search tests) |
-| `python scripts/run_postgres_tests.py` | **49 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
+| `python -m pytest backend/tests sdk/tests -q` | **50 passed** (SQLite; incl. reset/search/register-rate-limit tests) |
+| `python scripts/run_postgres_tests.py` | **49 passed** on PostgreSQL 16.2 (pgserver; no Docker; +1 register-limit test since) |
+| Dependency audits | frontend npm audit **0 vulnerabilities** (Next 16.5/React 19), sdk-ts 0, pip-audit clean |
+| GitHub Actions CI | test + frontend/audit + Docker builds + browser-E2E jobs (`.github/workflows/ci.yml`); Dependabot weekly |
 | Visual dataset editor + Audit view + Forgot-password UI | Verified live in browser E2E (below) |
 | `python scripts/seed_real_data.py` | 4 fresh live muse-ember executions on dashboard (incl. honest partial refund handling: eval 0.667, judge 0.85 pass, gate correctly fails the regressed run) |
 | `python scripts/production_check.py` | **0 FAIL** (1 WARN: bootstrap token — already initialized) |

@@ -387,6 +387,7 @@ def create_app(engine=None) -> FastAPI:
     # ---------- accounts: register / login ----------
     @app.post("/v1/auth/register", status_code=201)
     def register(req: RegisterReq, db: Session = Depends(db_dep)):
+        check_rate(f"register:{req.email.lower()}", 10, db=db, backend=settings.rate_limit_backend)
         if not settings.allow_registration:
             raise HTTPException(403, detail={"error": {"code": "registration_disabled", "message": "registration is disabled (set LOOP_ALLOW_REGISTRATION=true to enable)"}})
         if len(req.password) < 8 or "@" not in req.email:

@@ -13,7 +13,9 @@ def check(name, ok, detail="", warn_only=False):
 
 for f in ["deploy/Caddyfile.example", "deploy/nginx.conf.example", ".env.production.example",
           "docker-compose.yml", "backend/Dockerfile", "frontend/Dockerfile",
-          "scripts/backup.sh", "scripts/backup.ps1", "RESULTS.md", "REAL_PROVIDER_E2E.md"]:
+          "scripts/backup.sh", "scripts/backup.ps1", "RESULTS.md", "REAL_PROVIDER_E2E.md",
+          "CHANGELOG.md", "start.ps1", "start.sh", ".github/workflows/ci.yml", ".github/dependabot.yml",
+          "scripts/e2e_browser.py", "sdk-ts/package.json"]:
     check(f"artifact {f}", os.path.exists(f))
 
 if not os.environ.get("LOOP_SECRET_KEY") and os.path.exists(".env"):

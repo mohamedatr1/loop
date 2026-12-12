@@ -1,5 +1,6 @@
 name: loop-ci
 on: [push, pull_request]
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -9,12 +10,74 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -r backend/requirements.txt && pip install -e sdk
       - run: pytest backend/tests sdk/tests -q
-      - run: python -m compileall backend/app sdk/loop_sdk
-  e2e-gate:
+
+  frontend:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - run: npm audit --audit-level=high
+        working-directory: frontend
+      - run: npm ci && npm test
+        working-directory: sdk-ts
+      - run: npm audit --audit-level=high
+        working-directory: sdk-ts
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t loop-backend ./backend
+      - run: docker build -t loop-web ./frontend
+
+  browser-e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: loop
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: loop
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U loop" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://loop:ci-password@localhost:5432/loop
+      LOOP_SECRET_KEY: ci-secret-key-for-tests-only
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -r backend/requirements.txt && pip install -e sdk
-      - run: pytest backend/tests/test_e2e_scenario.py -q
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install -r backend/requirements.txt && pip install -e sdk && pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Start backend + bootstrap + seed
+        run: |
+          python -m uvicorn app.main:app --app-dir backend --port 8000 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/health && break; sleep 2; done
+          python - <<'PY'
+          import json, urllib.request
+          req = urllib.request.Request(
+              "http://127.0.0.1:8000/v1/auth/bootstrap",
+              data=json.dumps({"org_name": "CI", "project_name": "ci-project", "environment": "dev"}).encode(),
+              headers={"Content-Type": "application/json"}, method="POST")
+          d = json.loads(urllib.request.urlopen(req, timeout=10).read())
+          open(".dev-creds.txt", "w").write(
+              f"Project ID: {d['project']['id']}\nAPI Key: {d['api_key']}\n")
+          print("bootstrapped", d["project"]["id"])
+          PY
+          python scripts/seed_demo.py
+      - name: Build + start frontend
+        run: |
+          npm ci && npm run build
+          nohup npm start -- -p 3000 -H 127.0.0.1 > frontend-ci.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/ && break; sleep 2; done
+        working-directory: frontend
+        env: { NEXT_PUBLIC_API_BASE: "http://localhost:8000" }
+      - run: python scripts/e2e_browser.py
