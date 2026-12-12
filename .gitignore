@@ -12,3 +12,4 @@ build/
 loop-data/
 .dev-creds.txt
 pg_uri.txt
+.env.provider

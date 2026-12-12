@@ -26,42 +26,73 @@ export default function Overview() {
 
   const finished = execs.filter((e) => e.status === "finished").length;
   const errors = execs.filter((e) => e.status === "error").length;
+  const errRate = execs.length ? `${Math.round((errors / execs.length) * 100)}%` : "—";
 
   return (
     <div>
-      <h1>Project overview</h1>
-      <div className="sub">All numbers below come from the Loop backend — nothing is simulated.</div>
-      {err && <div className="card err">{err}</div>}
-
-      <div className="card">
-        <strong>Connection</strong>
-        <label htmlFor="k">API key (project-scoped)</label>
-        <input id="k" style={{ width: "100%" }} value={key} onChange={(e) => setKey(e.target.value)} placeholder="lp_..." autoComplete="off" />
-        <label htmlFor="p">Project ID</label>
-        <input id="p" style={{ width: "100%" }} value={proj} onChange={(e) => setProj(e.target.value)} placeholder="project uuid from bootstrap" />
-        <div style={{ marginTop: 12 }} className="row">
-          <button onClick={() => { setCreds(key.trim(), proj.trim()); load(); }}>Connect</button>
-          <span className="muted">Stored only in this browser. Bootstrap: POST /v1/auth/bootstrap.</span>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Project overview</h1>
+          <p className="page-desc">Recorded agent executions, evaluation results, and gate status for your project. Every value is read live from the Loop backend.</p>
+        </div>
+        <div className="page-actions">
+          <a className="btn secondary" href="/executions">All executions</a>
         </div>
       </div>
 
-      <div className="grid">
-        <div className="card"><div className="muted">Service</div><div className="stat">{health?.status || "…"}</div><div className="muted">version {health?.version || "-"}</div></div>
-        <div className="card"><div className="muted">Database readiness</div><div className="stat">{ready?.database || ready?.status || "…"}</div></div>
-        <div className="card"><div className="muted">Executions (recent page)</div><div className="stat">{execs.length}</div><div className="muted">{finished} finished · {errors} error</div></div>
+      {err && <div className="notice"><strong>Error.</strong> {err}</div>}
+
+      <div className="statstrip">
+        <div><div className="stat-label">Backend</div><div className="stat-value">{health?.status || "—"}</div><div className="stat-note">v{health?.version || "—"}</div></div>
+        <div><div className="stat-label">Database</div><div className="stat-value">{ready?.database || ready?.status || "—"}</div><div className="stat-note">Readiness probe</div></div>
+        <div><div className="stat-label">Executions</div><div className="stat-value">{execs.length}</div><div className="stat-note">Recent page</div></div>
+        <div><div className="stat-label">Finished</div><div className="stat-value">{finished}</div><div className="stat-note">of {execs.length} shown</div></div>
+        <div><div className="stat-label">Error rate</div><div className="stat-value">{errRate}</div><div className="stat-note">{errors} failed</div></div>
       </div>
 
-      <div className="card">
-        <strong>Recent executions</strong>
-        {execs.length === 0 ? <p className="muted">No executions loaded yet. Connect with a key, or record one with the SDK (examples/record_agent.py).</p> : (
-          <table><thead><tr><th>Agent</th><th>Model</th><th>Status</th><th>Duration</th><th>Tokens</th></tr></thead>
-          <tbody>{execs.map((e) => (
-            <tr key={e.id}><td><a href={`/executions/${e.id}`}>{e.agent_name || e.external_id}</a></td><td>{e.model || "-"}</td>
-            <td><span className={`badge ${e.status === "error" ? "bad" : e.status === "finished" ? "ok" : ""}`}>{e.status}</span></td>
-            <td>{e.duration_ms != null ? `${Math.round(e.duration_ms)} ms` : "-"}</td><td>{e.total_tokens ?? "-"}</td></tr>
-          ))}</tbody></table>
+      <section className="section">
+        <div className="section-head"><div><div className="section-title">Connection</div><div className="section-desc">Project-scoped API key. Stored only in this browser.</div></div></div>
+        <div className="box box-pad">
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="k">API key</label>
+              <input id="k" className="mono" value={key} onChange={(e) => setKey(e.target.value)} placeholder="lp_…" autoComplete="off" spellCheck={false} />
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="p">Project ID</label>
+              <input id="p" className="mono" value={proj} onChange={(e) => setProj(e.target.value)} placeholder="Project UUID from bootstrap" spellCheck={false} />
+            </div>
+          </div>
+          <div className="row" style={{ marginTop: 14 }}>
+            <button className="btn" onClick={() => { setCreds(key.trim(), proj.trim()); load(); }}>Connect</button>
+            <span className="small muted">First run: POST <code>/v1/auth/bootstrap</code> returns a project and owner key.</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head">
+          <div className="section-title">Recent executions</div>
+          <a href="/executions">View all →</a>
+        </div>
+        {execs.length === 0 ? (
+          <div className="box"><div className="empty"><strong>No executions loaded.</strong>Connect above, or record one with the SDK (<code>examples/record_agent.py</code>).</div></div>
+        ) : (
+          <div className="box box-flush"><div className="tablewrap">
+            <table>
+              <thead><tr><th>Execution</th><th>Model</th><th>Status</th><th>Duration</th><th>Tokens</th></tr></thead>
+              <tbody>{execs.map((e) => (
+                <tr key={e.id}>
+                  <td><a href={`/executions/${e.id}`}>{e.agent_name || e.external_id}</a></td>
+                  <td>{e.model || "—"}</td>
+                  <td><span className={`badge ${e.status === "error" ? "strong" : e.status === "finished" ? "solid" : "plain"}`}>{e.status}</span></td>
+                  <td>{e.duration_ms != null ? `${Math.round(e.duration_ms)} ms` : "—"}</td>
+                  <td>{e.total_tokens ?? "—"}</td>
+                </tr>))}</tbody>
+            </table>
+          </div></div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

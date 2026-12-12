@@ -1,29 +1,22 @@
 import "./globals.css";
 import type { ReactNode } from "react";
+import { Sidebar, TopBar } from "./components/Chrome";
 
-export const metadata = { title: "Loop — Agent Testing & Replay", description: "Record, inspect, reproduce, evaluate, compare, gate AI agent executions." };
-
-const LINKS: Array<[string, string]> = [
-  ["/", "Overview"], ["/executions", "Executions"], ["/datasets", "Datasets"],
-  ["/evaluations", "Evaluations"], ["/replays", "Replays"], ["/gates", "Quality gates"],
-  ["/settings", "Settings & API keys"], ["/health", "System health"],
-];
+export const metadata = {
+  title: "Loop — Agent Testing & Replay",
+  description: "Record, inspect, reproduce, evaluate, compare, and gate AI agent executions.",
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <div className="layout">
-          <nav className="nav" aria-label="Primary">
-            <div className="brand">LOOP<span>.</span></div>
-            {LINKS.map(([href, label]) => (
-              <a key={href} href={href}>{label}</a>
-            ))}
-            <div style={{ marginTop: "auto" }} className="muted">
-              Record → Inspect → Reproduce → Evaluate → Compare → Gate
-            </div>
-          </nav>
-          <main className="main">{children}</main>
+        <div className="shell">
+          <Sidebar />
+          <div className="workspace">
+            <TopBar />
+            <main className="main">{children}</main>
+          </div>
         </div>
       </body>
     </html>

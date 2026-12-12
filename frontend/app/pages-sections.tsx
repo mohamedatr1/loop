@@ -1,9 +1,21 @@
 "use client";
-// Shared small components for datasets/evaluations/replays/gates/settings/health sections.
+// Section pages: Datasets, Evaluations, Replays, Quality gates, Settings, System health.
+// Flat sections with hairline borders — no floating cards.
 import { useEffect, useState } from "react";
 import { api, apiPublic, getProject } from "../lib/api";
 
-export function useProject() { return getProject(); }
+function Head({ title, desc, action }: { title: string; desc: string; action?: React.ReactNode }) {
+  return (
+    <div className="page-head">
+      <div><h1 className="page-title">{title}</h1><p className="page-desc">{desc}</p></div>
+      {action && <div className="page-actions">{action}</div>}
+    </div>
+  );
+}
+
+function Notice({ msg }: { msg: string }) {
+  return msg ? <div className="notice"><strong>Error.</strong> {msg}</div> : null;
+}
 
 export function DatasetsSection() {
   const [data, setData] = useState<any[]>([]);
@@ -21,19 +33,73 @@ export function DatasetsSection() {
   }
   return (
     <div>
-      <h1>Datasets</h1><div className="sub">Versioned test-case sets. Edits create new versions — prior evaluation results never change.</div>
-      {err && <div className="card err">{err}</div>}
-      <div className="card row">
-        <input aria-label="New dataset name" placeholder="dataset name" value={name} onChange={(e) => setName(e.target.value)} />
-        <button onClick={create}>Create dataset</button>
+      <Head title="Datasets" desc="Versioned test-case sets. Edits create new versions — prior evaluation results never change." />
+      <Notice msg={err} />
+      <div className="inline-form" style={{ marginBottom: 18 }}>
+        <div className="field"><label htmlFor="ds-name">New dataset name</label><input id="ds-name" placeholder="e.g. regression-suite" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 280 }} /></div>
+        <button className="btn" onClick={create} disabled={!name.trim()}>Create dataset</button>
       </div>
-      {data.length === 0 ? <div className="card muted">No datasets yet.</div> : data.map((d) => (
-        <div className="card" key={d.id}><strong>{d.name}</strong>
-          <table><thead><tr><th>Version</th><th>Cases</th></tr></thead>
-          <tbody>{(d.versions || []).map((v: any) => <tr key={v.id}><td>v{v.version_no}</td><td>{v.case_count}</td></tr>)}</tbody></table>
-          {(d.versions || []).length === 0 && <p className="muted">No versions yet — add cases via API/CLI.</p>}
-        </div>
+      {data.length === 0 ? (
+        <div className="box"><div className="empty"><strong>No datasets yet.</strong>Create one above, then add versioned cases via the API or CLI.</div></div>
+      ) : data.map((d) => (
+        <section className="section" key={d.id} style={{ marginTop: 18 }}>
+          <div className="section-head"><div className="section-title">{d.name}</div><span className="mono muted small">{d.id}</span></div>
+          <div className="box box-flush">
+            {(d.versions || []).length === 0 ? (
+              <div className="empty">No versions yet — add cases via the API.</div>
+            ) : (
+              <div className="tablewrap"><table>
+                <thead><tr><th>Version</th><th>Cases</th></tr></thead>
+                <tbody>{d.versions.map((v: any) => <tr key={v.id}><td>v{v.version_no}</td><td>{v.case_count}</td></tr>)}</tbody>
+              </table></div>
+            )}
+          </div>
+        </section>
       ))}
+    </div>
+  );
+}
+
+function ReviewList({ runId }: { runId: string }) {
+  const [results, setResults] = useState<any[]>([]);
+  const [msg, setMsg] = useState("");
+  async function load() {
+    const p = getProject();
+    try { setResults((await api(`/v1/projects/${p}/evaluations/${runId}`)).results || []); } catch { /* metrics already shown */ }
+  }
+  useEffect(() => { load(); }, []);
+  async function review(rid: string, verdict: string) {
+    const p = getProject();
+    try {
+      await api(`/v1/projects/${p}/evaluations/${runId}/results/${rid}/review`, {
+        method: "POST", body: JSON.stringify({ verdict, note: "Reviewed in Loop console" }),
+      });
+      setMsg(`Result marked ${verdict}. The automated verdict is preserved alongside it.`);
+      load();
+    } catch (e: any) { setMsg(`Review failed: ${e.message}`); }
+  }
+  if (!results.length) return null;
+  return (
+    <div style={{ marginTop: 18 }}>
+      <div className="section-title">Results — human review</div>
+      <p className="section-desc" style={{ marginBottom: 10 }}>Original evaluator verdicts are preserved. Reviews are recorded separately — required for indeterminate judge results.</p>
+      {msg && <p className="small muted">{msg}</p>}
+      <div className="box box-flush"><div className="tablewrap">
+        <table>
+          <thead><tr><th>Evaluator</th><th>Automated</th><th>Human review</th><th style={{ width: 270 }}>Action</th></tr></thead>
+          <tbody>{results.map((r) => (
+            <tr key={r.id}>
+              <td>{r.evaluator_type}</td>
+              <td>{r.passed === null ? <span className="badge plain">indeterminate</span> : r.passed ? <span className="badge solid">pass</span> : <span className="badge strong">fail</span>}</td>
+              <td>{r.details?.human_review ? r.details.human_review.verdict : <span className="muted">—</span>}</td>
+              <td><span className="row">
+                <button className="btn secondary sm" onClick={() => review(r.id, "pass")}>Pass</button>
+                <button className="btn secondary sm" onClick={() => review(r.id, "fail")}>Fail</button>
+                <button className="btn secondary sm" onClick={() => review(r.id, "uncertain")}>Uncertain</button>
+              </span></td>
+            </tr>))}</tbody>
+        </table>
+      </div></div>
     </div>
   );
 }
@@ -49,57 +115,39 @@ export function EvaluationsSection() {
   useEffect(() => { load(); }, []);
   return (
     <div>
-      <h1>Evaluations</h1><div className="sub">Deterministic evaluator runs with provenance. “Indeterminate” results are shown, never silently counted as passes.</div>
-      {err && <div className="card err">{err}</div>}
-      {runs.length === 0 ? <div className="card muted">No evaluation runs yet. Run one via CLI: <code>loop eval run …</code></div> : (
-        <div className="card"><table><thead><tr><th>Run</th><th>Samples</th><th>Pass rate</th><th>Error rate</th><th>Evaluators</th></tr></thead>
-        <tbody>{runs.map((r) => (
-          <tr key={r.id} onClick={() => setSel(r)} style={{ cursor: "pointer" }}>
-            <td>{r.id.slice(0, 8)}</td><td>{r.metrics?.sample_count ?? "-"}</td>
-            <td>{r.metrics?.deterministic_pass_rate != null ? `${Math.round(r.metrics.deterministic_pass_rate * 100)}% (${r.metrics.passed_count}/${r.metrics.determined_count} determined)` : "—"}</td>
-            <td>{r.metrics?.error_rate != null ? `${Math.round(r.metrics.error_rate * 100)}%` : "-"}</td>
-            <td>{(r.evaluators || []).map((e: any) => e.type).join(", ")}</td>
-          </tr>))}</tbody></table></div>
+      <Head title="Evaluations" desc="Deterministic evaluator runs with full provenance. Indeterminate results are shown as such — never counted as passes." />
+      <Notice msg={err} />
+      {runs.length === 0 ? (
+        <div className="box"><div className="empty"><strong>No evaluation runs yet.</strong>Run one via CLI: <code>loop eval run …</code></div></div>
+      ) : (
+        <div className="box box-flush"><div className="tablewrap">
+          <table>
+            <thead><tr><th>Run</th><th>Samples</th><th>Pass rate</th><th>Error rate</th><th>Evaluators</th></tr></thead>
+            <tbody>{runs.map((r) => (
+              <tr key={r.id} className="clickable" onClick={() => setSel(r)}>
+                <td><span className="mono">{r.id.slice(0, 8)}</span></td>
+                <td>{r.metrics?.sample_count ?? "—"}</td>
+                <td>{r.metrics?.deterministic_pass_rate != null ? `${Math.round(r.metrics.deterministic_pass_rate * 100)}% · ${r.metrics.passed_count}/${r.metrics.determined_count} determined` : "—"}</td>
+                <td>{r.metrics?.error_rate != null ? `${Math.round(r.metrics.error_rate * 100)}%` : "—"}</td>
+                <td>{(r.evaluators || []).map((e: any) => e.type).join(", ")}</td>
+              </tr>))}</tbody>
+          </table>
+        </div></div>
       )}
-      {sel && <div className="card"><strong>Run {sel.id.slice(0, 8)}</strong><pre>{JSON.stringify(sel.metrics, null, 2)}</pre><ReviewList runId={sel.id} /></div>}
-    </div>
-  );
-}
-
-function ReviewList({ runId }: { runId: string }) {
-  const [results, setResults] = useState<any[]>([]);
-  const [msg, setMsg] = useState("");
-  async function load() {
-    const p = getProject();
-    try { setResults((await api(`/v1/projects/${p}/evaluations/${runId}`)).results || []); } catch { /* run list already shows metrics */ }
-  }
-  useEffect(() => { load(); }, []);
-  async function review(rid: string, verdict: string) {
-    const p = getProject();
-    try {
-      await api(`/v1/projects/${p}/evaluations/${runId}/results/${rid}/review`, {
-        method: "POST", body: JSON.stringify({ verdict, note: "Reviewed in Loop UI" }),
-      });
-      setMsg(`Result ${rid.slice(0, 8)} marked ${verdict} by human reviewer.`);
-      load();
-    } catch (e: any) { setMsg(`Review failed: ${e.message}`); }
-  }
-  if (!results.length) return null;
-  return (
-    <div style={{ marginTop: 12 }}>
-      <strong>Results — human review</strong>
-      <p className="muted">Original evaluator verdicts are preserved; reviews are recorded separately (essential for indeterminate judge results).</p>
-      {msg && <p className="muted">{msg}</p>}
-      <table><thead><tr><th>Evaluator</th><th>Automated</th><th>Human review</th><th></th></tr></thead>
-      <tbody>{results.map((r) => (
-        <tr key={r.id}><td>{r.evaluator_type}</td>
-        <td>{r.passed === null ? <span className="badge">indeterminate</span> : r.passed ? <span className="badge ok">pass</span> : <span className="badge bad">fail</span>}</td>
-        <td>{r.details?.human_review ? `${r.details.human_review.verdict}` : "—"}</td>
-        <td><span className="row">
-          <button className="ghost" onClick={() => review(r.id, "pass")}>Pass</button>
-          <button className="ghost" onClick={() => review(r.id, "fail")}>Fail</button>
-          <button className="ghost" onClick={() => review(r.id, "uncertain")}>Uncertain</button>
-        </span></td></tr>))}</tbody></table>
+      {sel && (
+        <section className="section">
+          <div className="section-head"><div className="section-title">Run <span className="mono">{sel.id.slice(0, 8)}</span></div></div>
+          <dl className="kv">
+            <dt>Samples</dt><dd>{sel.metrics?.sample_count ?? "—"}</dd>
+            <dt>Deterministic pass rate</dt><dd>{sel.metrics?.deterministic_pass_rate != null ? `${sel.metrics.deterministic_pass_rate} (${sel.metrics.passed_count}/${sel.metrics.determined_count} determined)` : "—"}</dd>
+            <dt>Error rate</dt><dd>{sel.metrics?.error_rate ?? "—"}</dd>
+            <dt>Avg latency</dt><dd>{sel.metrics?.avg_latency_ms != null ? `${Math.round(sel.metrics.avg_latency_ms)} ms` : "—"}</dd>
+            <dt>Total cost</dt><dd>{sel.metrics?.total_cost_usd != null ? `$${Number(sel.metrics.total_cost_usd).toFixed(4)}` : "—"}</dd>
+            <dt>Evaluators</dt><dd>{(sel.evaluators || []).map((e: any) => e.type).join(", ") || "—"}</dd>
+          </dl>
+          <ReviewList runId={sel.id} />
+        </section>
+      )}
     </div>
   );
 }
@@ -119,13 +167,30 @@ export function ReplaysSection() {
   }
   return (
     <div>
-      <h1>Replay history</h1><div className="sub">Recorded = reconstruction only. Live = approved simulation with mocked/allowlisted tools.</div>
-      {err && <div className="card err">{err}</div>}
-      {rows.length === 0 ? <div className="card muted">No replays yet — start one from an execution&apos;s trace page.</div> : (
-        <div className="card"><table><thead><tr><th>Replay</th><th>Mode</th><th>Status</th><th>Execution</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.id} onClick={() => open(r.id)} style={{ cursor: "pointer" }}><td>{r.id.slice(0, 8)}</td><td><span className="badge accent">{r.mode}</span></td><td>{r.status}</td><td>{r.execution_id.slice(0, 8)}</td></tr>)}</tbody></table></div>
+      <Head title="Replays" desc="Recorded replay reconstructs from stored events with zero external side effects. Live rerun is an approved simulation with mocked or allowlisted tools." />
+      <Notice msg={err} />
+      {rows.length === 0 ? (
+        <div className="box"><div className="empty"><strong>No replays yet.</strong>Start one from an execution&apos;s detail page.</div></div>
+      ) : (
+        <div className="box box-flush"><div className="tablewrap">
+          <table>
+            <thead><tr><th>Replay</th><th>Mode</th><th>Status</th><th>Execution</th></tr></thead>
+            <tbody>{rows.map((r) => (
+              <tr key={r.id} className="clickable" onClick={() => open(r.id)}>
+                <td><span className="mono">{r.id.slice(0, 8)}</span></td>
+                <td><span className="badge solid">{r.mode}</span></td>
+                <td>{r.status}</td>
+                <td className="mono muted">{r.execution_id.slice(0, 8)}</td>
+              </tr>))}</tbody>
+          </table>
+        </div></div>
       )}
-      {detail && <div className="card"><strong>{detail.mode} replay</strong><pre>{JSON.stringify(detail.result, null, 2)}</pre></div>}
+      {detail && (
+        <section className="section">
+          <div className="section-head"><div className="section-title">{detail.mode} replay — detail</div></div>
+          <pre>{JSON.stringify(detail.result, null, 2)}</pre>
+        </section>
+      )}
     </div>
   );
 }
@@ -147,16 +212,23 @@ export function GatesSection() {
   }
   return (
     <div>
-      <h1>Quality gates</h1><div className="sub">Missing results fail closed — a gate cannot pass when evaluation did not run. Same config via CLI: <code>loop gate run --config loop-gate.yaml</code></div>
-      <div className="card">
-        <label htmlFor="cfg">Gate config (JSON)</label>
-        <textarea id="cfg" rows={7} style={{ width: "100%" }} value={cfg} onChange={(e) => setCfg(e.target.value)} />
-        <label htmlFor="cand">Candidate evaluation run ID</label>
-        <input id="cand" style={{ width: "100%" }} value={cand} onChange={(e) => setCand(e.target.value)} placeholder="evaluation run uuid" />
-        <label htmlFor="base">Baseline run ID (optional)</label>
-        <input id="base" style={{ width: "100%" }} value={base} onChange={(e) => setBase(e.target.value)} placeholder="optional" />
-        <div style={{ marginTop: 12 }}><button onClick={run}>Run gate</button></div>
-        {out && <pre>{out}</pre>}
+      <Head title="Quality gates" desc="Thresholds evaluated against a candidate run. Missing results fail closed — a gate cannot pass when evaluation did not run. Same config in CI: loop gate run --config loop-gate.yaml" />
+      <div className="box box-pad" style={{ maxWidth: 760 }}>
+        <div className="field">
+          <label htmlFor="cfg">Gate configuration (JSON)</label>
+          <textarea id="cfg" className="mono" rows={6} value={cfg} onChange={(e) => setCfg(e.target.value)} spellCheck={false} />
+          <div className="help">Supported: min_pass_rate, max_regression_rate, max_error_rate, max_latency_ms, max_cost_usd, min_samples, required_evaluators.</div>
+        </div>
+        <div className="field">
+          <label htmlFor="cand">Candidate evaluation run ID</label>
+          <input id="cand" className="mono" value={cand} onChange={(e) => setCand(e.target.value)} placeholder="Evaluation run UUID" spellCheck={false} />
+        </div>
+        <div className="field">
+          <label htmlFor="base">Baseline run ID (optional)</label>
+          <input id="base" className="mono" value={base} onChange={(e) => setBase(e.target.value)} placeholder="Optional — required for regression checks" spellCheck={false} />
+        </div>
+        <button className="btn" onClick={run}>Run gate</button>
+        {out && <div style={{ marginTop: 16 }}><pre>{out}</pre></div>}
       </div>
     </div>
   );
@@ -186,7 +258,7 @@ export function SettingsSection() {
   }
   async function deleteProject() {
     const p = getProject();
-    if (!confirm("Permanently delete this project and ALL its executions, datasets and keys? This cannot be undone.")) return;
+    if (!confirm("Permanently delete this project and all its executions, datasets, and keys? This cannot be undone.")) return;
     try {
       const r = await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}`, {
         method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` },
@@ -199,33 +271,73 @@ export function SettingsSection() {
   }
   async function revoke(id: string) {
     const p = getProject();
-    try { await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/api-keys/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` } }); load(); }
-    catch (e: any) { setErr(String(e.message || e)); }
+    try {
+      await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/api-keys/${id}`, {
+        method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` },
+      });
+      load();
+    } catch (e: any) { setErr(String(e.message || e)); }
   }
   return (
     <div>
-      <h1>Settings & API keys</h1><div className="sub">Keys are shown once and stored hashed. Revocation takes effect immediately.</div>
-      {err && <div className="card err">{err}</div>}
-      {proj && <div className="card"><strong>{proj.name}</strong><div className="muted">capture policy: {proj.capture_policy} · retention: {proj.retention_days} days · project {proj.id}</div></div>}
-      <div className="card row">
-        <input aria-label="Key name" placeholder="key name" value={name} onChange={(e) => setName(e.target.value)} />
-        <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
-          <option>viewer</option><option>member</option><option>admin</option><option>owner</option>
-        </select>
-        <button onClick={create}>Create key</button>
-      </div>
-      {minted && <div className="card"><strong>New key (copy now — shown once):</strong><pre>{minted}</pre></div>}
-      <div className="card">
-        <div className="card" style={{ borderColor: "#54302a" }}>
-        <strong>Danger zone</strong>
-        <p className="muted">Deleting a project permanently removes its executions, events, datasets, evaluations, replays and keys. Requires the project owner key.</p>
-        <button className="danger" onClick={deleteProject}>Delete project</button>
-      </div>
-      {keys.length === 0 ? <p className="muted">No keys listed (requires owner/admin key).</p> : (
-          <table><thead><tr><th>Name</th><th>Prefix</th><th>Role</th><th>Status</th><th></th></tr></thead>
-          <tbody>{keys.map((k) => <tr key={k.id}><td>{k.name}</td><td className="muted">{k.prefix}…</td><td>{k.role}</td><td>{k.revoked ? <span className="badge bad">revoked</span> : <span className="badge ok">active</span>}</td><td>{!k.revoked && <button className="danger" onClick={() => revoke(k.id)}>Revoke</button>}</td></tr>)}</tbody></table>
+      <Head title="Settings & API keys" desc="Keys are shown once at creation and stored hashed. Revocation takes effect immediately." />
+      <Notice msg={err} />
+
+      {proj && (
+        <section className="section" style={{ marginTop: 0 }}>
+          <div className="section-head"><div className="section-title">Project</div></div>
+          <dl className="kv">
+            <dt>Name</dt><dd>{proj.name}</dd>
+            <dt>Project ID</dt><dd className="mono">{proj.id}</dd>
+            <dt>Capture policy</dt><dd>{proj.capture_policy}</dd>
+            <dt>Retention</dt><dd>{proj.retention_days} days</dd>
+          </dl>
+        </section>
+      )}
+
+      <section className="section">
+        <div className="section-head"><div><div className="section-title">Create API key</div><div className="section-desc">Scoped to this project. Roles: viewer (read), member (ingest/evaluate), admin, owner.</div></div></div>
+        <div className="inline-form">
+          <div className="field"><label htmlFor="kn">Name</label><input id="kn" placeholder="e.g. ci-runner" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 240 }} /></div>
+          <div className="field"><label htmlFor="kr">Role</label>
+            <select id="kr" value={role} onChange={(e) => setRole(e.target.value)}>
+              <option>viewer</option><option>member</option><option>admin</option><option>owner</option>
+            </select>
+          </div>
+          <button className="btn" onClick={create} disabled={!name.trim()}>Create key</button>
+        </div>
+        {minted && (
+          <div style={{ marginTop: 14, maxWidth: 760 }}>
+            <div className="notice" style={{ marginBottom: 0 }}><strong>New key — copy it now, it is shown once.</strong>
+              <div className="mono" style={{ marginTop: 6, overflowWrap: "anywhere" }}>{minted}</div>
+            </div>
+          </div>
         )}
-      </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head"><div className="section-title">Existing keys</div></div>
+        <div className="box box-flush">
+          {keys.length === 0 ? (
+            <div className="empty">No keys listed. Listing requires an owner or admin key.</div>
+          ) : (
+            <div className="tablewrap"><table>
+              <thead><tr><th>Name</th><th>Prefix</th><th>Role</th><th>Status</th><th style={{ width: 120 }}>Action</th></tr></thead>
+              <tbody>{keys.map((k) => (
+                <tr key={k.id}>
+                  <td>{k.name}</td><td className="mono muted">{k.prefix}…</td><td>{k.role}</td>
+                  <td>{k.revoked ? <span className="badge strong">revoked</span> : <span className="badge solid">active</span>}</td>
+                  <td>{!k.revoked && <button className="btn secondary sm" onClick={() => revoke(k.id)}>Revoke</button>}</td>
+                </tr>))}</tbody>
+            </table></div>
+          )}
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head"><div><div className="section-title">Danger zone</div><div className="section-desc">Permanently removes executions, events, datasets, evaluations, replays, and keys. Requires the project owner key.</div></div></div>
+        <button className="btn danger" onClick={deleteProject}>Delete project</button>
+      </section>
     </div>
   );
 }
@@ -233,13 +345,22 @@ export function SettingsSection() {
 export function HealthSection() {
   const [h, setH] = useState<any>(null);
   const [r, setR] = useState<any>(null);
-  useEffect(() => { apiPublic("/health").then(setH).catch((e) => setH({ error: String(e) })); apiPublic("/ready").then(setR).catch((e) => setR({ error: String(e) })); }, []);
+  useEffect(() => {
+    apiPublic("/health").then(setH).catch((e) => setH({ error: String(e) }));
+    apiPublic("/ready").then(setR).catch((e) => setR({ error: String(e) }));
+  }, []);
   return (
     <div>
-      <h1>System health</h1><div className="sub">Live probes against the backend.</div>
-      <div className="grid">
-        <div className="card"><div className="muted">Liveness /health</div><pre>{JSON.stringify(h, null, 2)}</pre></div>
-        <div className="card"><div className="muted">Readiness /ready</div><pre>{JSON.stringify(r, null, 2)}</pre></div>
+      <Head title="System health" desc="Live probes against the Loop backend. Refreshed when this page loads." />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
+        <div>
+          <div className="section-title" style={{ marginBottom: 10 }}>Liveness — <span className="mono">GET /health</span></div>
+          {h ? <pre>{JSON.stringify(h, null, 2)}</pre> : <p className="muted">Probing…</p>}
+        </div>
+        <div>
+          <div className="section-title" style={{ marginBottom: 10 }}>Readiness — <span className="mono">GET /ready</span></div>
+          {r ? <pre>{JSON.stringify(r, null, 2)}</pre> : <p className="muted">Probing…</p>}
+        </div>
       </div>
     </div>
   );
