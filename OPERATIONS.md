@@ -34,8 +34,8 @@ SDK strict spool: pass spool_dir="/var/lib/loop/spool" (0600 files, quota via
 max_spool_bytes) for crash-safe delivery; corrupt files land in spool/corrupt/.
 SSRF: webhook/judge destinations to private IPs are blocked unless
 LOOP_ALLOW_PRIVATE_DESTINATIONS=true (local dev only). Orphan sweep:
-python scripts/cleanup_orphans.py [--delete]. Pool the payload dir from
-backups: back up LOOP_STORAGE_DIR alongside the DB dump.
+python scripts/cleanup_orphans.py [--delete]. Also back up LOOP_STORAGE_DIR
+alongside the DB dump so referenced blobs restore consistently.
 Local live-PostgreSQL stack (no Docker): python scripts/run_live_postgres.py
 (persistent pgdata-live/, writes pg_uri_live.txt), restore with
 scripts/go_live_migrate.py, point DATABASE_URL at the URI, start uvicorn.

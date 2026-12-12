@@ -1,6 +1,6 @@
 # Loop — Complete Project (docs + codebase)
 
-Generated: 2026-12-12 18:33 UTC by `scripts/generate_all_project.py`.
+Generated: 2026-12-12 20:59 UTC by `scripts/generate_all_project.py`.
 
 Excludes caches/temp/binaries/lockfiles and ALL secret files (`.env`, `.env.provider`, `.dev-creds.txt`, `pg_uri_live.txt`) — configure real secrets from `.env.example` / `.env.production.example`.
 
@@ -455,6 +455,20 @@ the ingestion transaction commits) removes a batch.
 ```markdown
 # Changelog
 
+## v1.4.0 — 2026-12-12 (security hardening release)
+
+- **Storage security rewrite**: versioned, per-project-namespaced payload
+  references; reserved-field quarantine at ingestion; traversal/symlink/
+  integrity protections; retention & project deletion now clean blobs;
+  orphan sweep tooling. (Audit: `FINAL_AUDIT.md` F1–F3, F10.)
+- **SDK delivery guarantees**: stable batch IDs as idempotency keys,
+  retain-until-acknowledged queues in both SDKs, crash-safe persistent
+  spool for Python strict mode (hard-kill recovery tested), honest drop
+  counters for best-effort. See `FINAL_RELEASE_REPORT.md`.
+- Judge-only evaluations can never pass gates; cross-project dataset
+  versions rejected; SSRF guards on webhooks/judge; replay corruption
+  warnings. MIT LICENSE added.
+
 ## v1.3.0 — 2026-12-12
 
 - **Next.js 16.5 + React 19 upgrade** — dependency audits now clean
@@ -836,8 +850,8 @@ SDK strict spool: pass spool_dir="/var/lib/loop/spool" (0600 files, quota via
 max_spool_bytes) for crash-safe delivery; corrupt files land in spool/corrupt/.
 SSRF: webhook/judge destinations to private IPs are blocked unless
 LOOP_ALLOW_PRIVATE_DESTINATIONS=true (local dev only). Orphan sweep:
-python scripts/cleanup_orphans.py [--delete]. Pool the payload dir from
-backups: back up LOOP_STORAGE_DIR alongside the DB dump.
+python scripts/cleanup_orphans.py [--delete]. Also back up LOOP_STORAGE_DIR
+alongside the DB dump so referenced blobs restore consistently.
 Local live-PostgreSQL stack (no Docker): python scripts/run_live_postgres.py
 (persistent pgdata-live/, writes pg_uri_live.txt), restore with
 scripts/go_live_migrate.py, point DATABASE_URL at the URI, start uvicorn.
@@ -934,18 +948,31 @@ Record an execution with the SDK:
 
 ```python
 from loop_sdk import LoopClient
-c = LoopClient(base_url="http://localhost:8000", api_key="lp_...", project_id="...")
+
+c = LoopClient(base_url="http://localhost:8000", api_key="lp_...", project_id="...",
+               mode="strict", spool_dir="./loop-spool")  # crash-safe strict delivery
 with c.execution("support-flow", model="gpt-4o-mini") as ex:
     with ex.span("answer") as s:
-        s.record_model_request(...)
-        s.record_tool_call(...)
-c.flush()
+        s.record_model_call("gpt-4o-mini", {"messages": [...]}, {"content": "…"})  # real API
+        s.record_tool_call("refund_lookup", {"order_id": "A-1"}, result={"status": "refunded"})
+    ex.output = "done"
+c.close()
 ```
 
+**Delivery guarantees (both SDKs):** batches leave the queue only after the
+server acknowledges persistence; every batch carries a stable idempotency
+key across retries/requeues/restarts (at-least-once transport + server-side
+dedupe — never claimed as exactly-once). Python `strict` with `spool_dir`
+persists batches on disk (fsync, quota-bounded) and recovers them after a
+process kill; best-effort drops are counted, never reported as delivered.
+
 Install the CLI too: `pip install -e backend` (provides the `loop` command).
-Run the test suite: `pytest backend/tests sdk/tests -q`
+One-command launch (PostgreSQL + backend + dashboard): `.\start.ps1` (Windows) or `./start.sh`.
+Run the test suite: `pytest backend/tests sdk/tests -q` (68 tests) and `cd sdk-ts && npm test` (8 tests).
 Real-PostgreSQL run (no Docker): `pip install pgserver && python scripts/run_postgres_tests.py`
+Browser E2E (Playwright click-through): `python scripts/e2e_browser.py`
 Backup/restore: `loop backup create --file backup.json` / `loop backup restore --file backup.json`
+Bundle the whole project into one file: `python scripts/generate_all_project.py` → `all_project_loop.md`
 Frontend: `cd frontend; npm install; npm run dev` (set `NEXT_PUBLIC_API_BASE`).
 
 Docker (production-shaped): `docker compose up --build` — see OPERATIONS.md.
@@ -1088,9 +1115,10 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **50 passed** (SQLite).
-- `python scripts/run_postgres_tests.py` → **49 passed** on real PostgreSQL
-  16.2 (pgserver cluster, no Docker; register-rate-limit test added after).
+- `python -m pytest backend/tests sdk/tests -q` → **68 passed** (SQLite;
+  incl. storage-security, hardening, spool/kill-recovery suites).
+- `python scripts/run_postgres_tests.py` → **68 passed** on real PostgreSQL
+  16.2 (pgserver cluster, no Docker).
 - Dependency audits: frontend (Next 16.5.1/React 19.3.1) 0 vulnerabilities,
   sdk-ts 0, pip-audit clean on backend requirements.
 - Browser E2E now 16 checks incl. accessibility (labels/buttons/lang).
@@ -1105,7 +1133,8 @@ key in browser localStorage (documented tradeoff).
   load test 200 concurrent executions 24.2/s local, dedupe storm exact,
   0 errors; backup/restore drill exact (213 executions, 1,393 events);
   owner key rotated (old key 401). Release tagged `v1.0.0`.
-- `npm test` in `sdk-ts/` → **5 passed** (node:test, TypeScript SDK).
+- `npm test` in `sdk-ts/` → **8 passed** (node:test, TypeScript SDK parity:
+  stable IDs, strict retention, drop counters).
 - Live verification after final restart: register 201 / wrong-password 401 /
   login 200, webhook configure+test, security headers present, all 8 frontend
   routes 200, real-provider E2E re-run exit 0.

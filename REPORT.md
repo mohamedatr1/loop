@@ -67,9 +67,10 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **50 passed** (SQLite).
-- `python scripts/run_postgres_tests.py` → **49 passed** on real PostgreSQL
-  16.2 (pgserver cluster, no Docker; register-rate-limit test added after).
+- `python -m pytest backend/tests sdk/tests -q` → **68 passed** (SQLite;
+  incl. storage-security, hardening, spool/kill-recovery suites).
+- `python scripts/run_postgres_tests.py` → **68 passed** on real PostgreSQL
+  16.2 (pgserver cluster, no Docker).
 - Dependency audits: frontend (Next 16.5.1/React 19.3.1) 0 vulnerabilities,
   sdk-ts 0, pip-audit clean on backend requirements.
 - Browser E2E now 16 checks incl. accessibility (labels/buttons/lang).
@@ -84,7 +85,8 @@ key in browser localStorage (documented tradeoff).
   load test 200 concurrent executions 24.2/s local, dedupe storm exact,
   0 errors; backup/restore drill exact (213 executions, 1,393 events);
   owner key rotated (old key 401). Release tagged `v1.0.0`.
-- `npm test` in `sdk-ts/` → **5 passed** (node:test, TypeScript SDK).
+- `npm test` in `sdk-ts/` → **8 passed** (node:test, TypeScript SDK parity:
+  stable IDs, strict retention, drop counters).
 - Live verification after final restart: register 201 / wrong-password 401 /
   login 200, webhook configure+test, security headers present, all 8 frontend
   routes 200, real-provider E2E re-run exit 0.
