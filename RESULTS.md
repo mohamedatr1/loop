@@ -124,6 +124,9 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 | `python scripts/run_postgres_tests.py` | **46 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
 | `python scripts/seed_real_data.py` | 4 fresh live muse-ember executions on dashboard (incl. honest partial refund handling: eval 0.667, judge 0.85 pass, gate correctly fails the regressed run) |
 | `python scripts/production_check.py` | **0 FAIL** (1 WARN: bootstrap token — already initialized) |
+| `python scripts/load_test.py` (live PostgreSQL) | 200 executions concurrent in 8.27s (24.2/s local), 500-event trace 0.65s, dedupe storm exactly 4/20 accepted, 60 concurrent reads 1.6s, **0 errors** |
+| `python scripts/backup_drill.py` | PG→restore exact match: 213 executions, 1,393 events, all tables equal |
+| `python scripts/rotate_keys.py` | New owner key minted+verified, bootstrap key revoked (401 confirmed) |
 | `npm test` in `sdk-ts/` | **5 passed** (TypeScript SDK: delivery, strict/best-effort, queue bounds) |
 | Live dashboard check | Register 201 · login 200/401 · webhook signed · security headers · all routes 200 |
 | `npm run build` (frontend) | Success — 11 routes |

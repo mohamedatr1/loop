@@ -30,3 +30,8 @@ Scheduled evaluations: POST /v1/projects/{id}/schedules/run-due from cron, e.g.
 SSO (optional): set LOOP_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET/REDIRECT_URI;
 users sign in via GET /v1/auth/oidc/authorize-url → POST /v1/auth/oidc/callback.
 Pre-flight: python scripts/production_check.py (must show 0 FAIL).
+Local live-PostgreSQL stack (no Docker): python scripts/run_live_postgres.py
+(persistent pgdata-live/, writes pg_uri_live.txt), restore with
+scripts/go_live_migrate.py, point DATABASE_URL at the URI, start uvicorn.
+Load test: python scripts/load_test.py (measured locally ~24 exec/s with
+per-request auth+rate-limit overhead; measure on your infra before quoting).

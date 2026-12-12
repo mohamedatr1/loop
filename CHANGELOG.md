@@ -1,0 +1,43 @@
+# Changelog
+
+## v1.0.0 — 2026-12-12
+
+First production release. Verified end-to-end locally on SQLite and
+PostgreSQL 16 (no Docker required for the verified paths).
+
+### Platform
+- Record → Inspect → Reproduce → Evaluate → Compare → Gate workflow for
+  AI-agent executions (provider- and framework-neutral core).
+- FastAPI backend (SQLAlchemy 2, Alembic), PostgreSQL or SQLite, idempotent
+  batched ingestion with quarantine, sequence-ordered events, nested spans.
+- Deterministic evaluators (12) + optional LLM judge with provenance and
+  human review; versioned datasets (import/export); recorded replay with
+  zero side effects; allowlisted/mocked live reruns; execution comparison;
+  fail-closed CI quality gates with correct exit codes.
+- Scheduled evaluations, monthly quotas, signed webhooks, retention,
+  project deletion cascade, logical backup/restore, audit log.
+
+### Security
+- Hashed revocable API keys, PBKDF2 accounts + login, OIDC SSO endpoints,
+  project-scoped RBAC, fail-closed redaction, DB-backed rate limiting,
+  streaming body caps, security headers, HMAC-signed webhooks.
+
+### SDKs & providers
+- Python SDK (bounded queue, strict/best-effort delivery, GuardedTools).
+- TypeScript SDK (`sdk-ts/`) with identical delivery semantics.
+- Provider adapters: OpenAI-compatible (chat + Responses styles),
+  Anthropic Messages — verified live against OpenCode Go
+  (`muse-ember-1.1-free`: completion + tool call + judge). See
+  `REAL_PROVIDER_E2E.md`.
+
+### Web console
+- Monochrome enterprise dashboard: overview, executions/traces, datasets,
+  evaluations (+ schedules, judge, human review), replays, gates, settings
+  (keys, quotas, webhooks), system health. One-click connect links.
+
+### Verification (this release)
+- 46 backend/SDK tests on SQLite and PostgreSQL; TS SDK 5 tests.
+- Load test on live PostgreSQL: 200 concurrent executions, 500-event trace,
+  dedupe storm exact, 60 concurrent reads — 0 errors.
+- Backup/restore drill on live data: exact row-count match.
+- `scripts/production_check.py`: 0 FAIL.

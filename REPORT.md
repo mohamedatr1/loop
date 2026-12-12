@@ -76,6 +76,11 @@ key in browser localStorage (documented tradeoff).
   muse-ember-1.1-free executions recorded on the dashboard; dataset/eval/
   judge/replay/compare/gates exercised on real outputs (honest partial
   scores — no fabrication).
+- Go-live drill (2026-12-12): live stack migrated SQLite→PostgreSQL 16
+  (11 executions/89 events moved losslessly via logical backup);
+  load test 200 concurrent executions 24.2/s local, dedupe storm exact,
+  0 errors; backup/restore drill exact (213 executions, 1,393 events);
+  owner key rotated (old key 401). Release tagged `v1.0.0`.
 - `npm test` in `sdk-ts/` → **5 passed** (node:test, TypeScript SDK).
 - Live verification after final restart: register 201 / wrong-password 401 /
   login 200, webhook configure+test, security headers present, all 8 frontend

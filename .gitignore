@@ -13,3 +13,6 @@ loop-data/
 .dev-creds.txt
 pg_uri.txt
 .env.provider
+pgdata-live/
+pg_uri_live.txt
+backups/
