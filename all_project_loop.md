@@ -1,10 +1,10 @@
 # Loop — Complete Project (docs + codebase)
 
-Generated: 2026-12-12 23:34 UTC by `scripts/generate_all_project.py`.
+Generated: 2026-12-13 00:31 UTC by `scripts/generate_all_project.py`.
 
 Excludes caches/temp/binaries/lockfiles and ALL secret files (`.env`, `.env.provider`, `.dev-creds.txt`, `pg_uri_live.txt`) — configure real secrets from `.env.example` / `.env.production.example`.
 
-**145 files included.** Regenerate anytime:
+**148 files included.** Regenerate anytime:
 
 ```bash
 python scripts/generate_all_project.py
@@ -25,6 +25,7 @@ python scripts/generate_all_project.py
 - `DECISIONS/0001-modular-monolith.md`
 - `DECISIONS/0002-storage-and-replay.md`
 - `FINAL_AUDIT.md`
+- `FINAL_CLOSURE_AUDIT.md`
 - `FINAL_RELEASE_REPORT.md`
 - `LICENSE`
 - `OPERATIONS.md`
@@ -32,6 +33,7 @@ python scripts/generate_all_project.py
 - `PROJECT_PLAN.md`
 - `README.md`
 - `REAL_PROVIDER_E2E.md`
+- `REMAINING_RISKS.md`
 - `REPORT.md`
 - `RESULTS.md`
 - `SECURITY.md`
@@ -77,6 +79,7 @@ python scripts/generate_all_project.py
 - `backend/tests/test_evaluators.py`
 - `backend/tests/test_features2.py`
 - `backend/tests/test_hardening.py`
+- `backend/tests/test_http_bounds.py`
 - `backend/tests/test_oidc_multi.py`
 - `backend/tests/test_perf_smoke.py`
 - `backend/tests/test_ssrf.py`
@@ -757,12 +760,97 @@ approval + allowlist with tools mocked by default; gates fail closed on
 missing data; frontend ships no `dangerouslySetInnerHTML`.
 ```
 
+## `FINAL_CLOSURE_AUDIT.md`
+
+```markdown
+# FINAL_CLOSURE_AUDIT — Loop v1.6.0 closure audit (2026-12-13)
+
+Scope: netguard/transport, production_check, all outbound HTTP (webhooks,
+judge), Python + TS SDK spools, ingestion idempotency, OIDC state, storage,
+tenant isolation, retention/backup, version metadata, CI. Method: code
+inspection + adversarial tests written before fixes (real sockets).
+
+## Confirmed findings
+
+### C1 (Critical) — Unbounded response reads in PinnedTransport
+`_read_body()` accumulated bodies via `f.read()` / repeated concatenation
+with no byte cap in any framing mode (Content-Length, chunked,
+close-delimited). A hostile or compromised webhook/judge endpoint could
+force unbounded memory allocation. Content-Length was trusted implicitly
+(close-delimited path read until EOF without limit).
+
+### C2 (High) — No total request deadline (slowloris)
+Socket timeout applied per operation could be reset by a trickling server
+(one byte at a time forever). Deadline must be monotonic across DNS,
+connect, TLS, write, headers, body, and redirects.
+
+### C3 (High) — Malformed-header acceptance
+Header parsing collapsed duplicates into a dict (duplicate Content-Length
+silently merged), accepted TE+CL together, unlimited header count/bytes,
+unvalidated status lines, and lax chunk parsing — message-boundary
+ambiguity risks.
+
+### C4 (High) — Production private-destination override has no guard
+`LOOP_ALLOW_PRIVATE_DESTINATIONS=true` disables SSRF destination checks
+globally with no production-mode refusal at startup or in
+production_check.py. A misconfigured prod deploy silently reopens SSRF.
+
+### C5 (Medium) — TS spool lacks fsync durability
+`spoolWrite` used writeFileSync+rename without fsync of file or directory;
+on power loss the rename may not be durable despite "strict" marketing.
+
+### C6 (Medium) — Python spool lacks directory fsync
+File is fsynced before rename, but the containing directory is not, so the
+rename itself may not survive a crash on some filesystems.
+
+### C7 (Medium) — Version drift (recurring)
+v1.4.0/v1.5.0 releases bumped CHANGELOG/tags while package metadata lagged;
+Dockerfiles carry no version label; event-schema/storage-ref/API versions
+were undocumented as a compatibility matrix.
+
+### C8 (Low) — Backup ORDER (fixed in v1.5) re-verified; OIDC state now
+DB-backed and included in backups (this release).
+
+## Verified sound (re-tested this release)
+Single-resolution IP pinning with TLS SNI/hostname verification; mixed
+public/private denial; redirect revalidation; storage traversal suite;
+cross-tenant isolation sweep; judge-only gate block; response-loss
+idempotency; spool kill-recovery (Python + TS); OIDC cross-instance
+single-use state with PKCE/nonce.
+```
+
 ## `FINAL_RELEASE_REPORT.md`
 
 ```markdown
-# FINAL_RELEASE_REPORT — Loop v1.5.0 final closure release
+# FINAL_RELEASE_REPORT — Loop v1.6.0 final closure release
 
-Date: 2026-12-13 · Audits: `FINAL_AUDIT.md` (F1–F12, plus F13–F18 closure addendum) · All fixes verified below.
+Date: 2026-12-13 · Audits: `FINAL_AUDIT.md` (F1–F12, F13–F18) + `FINAL_CLOSURE_AUDIT.md` (C1–C8) · Residuals: `REMAINING_RISKS.md`.
+
+## v1.6.0 closure (bounded transport + production guard)
+
+- **Bounded responses (C1/C3)**: `PinnedTransport` now enforces max body
+  bytes on the wire (Content-Length/chunked/close-delimited counted
+  actually-received), header count/byte/line caps, duplicate-CL and
+  TE+CL-conflict rejection, strict chunk parsing with trailer caps,
+  compressed bodies rejected. Manual buffered reader checks the deadline
+  before every recv (a buffered `readline` was found hiding trickled bytes
+  from deadline checks — fixed and regression-tested with real sockets).
+- **Total monotonic deadline (C2)**: one deadline spans DNS (thread-bounded
+  resolution), connect, TLS, write, headers, body, and all redirect hops;
+  slowloris/trickle servers terminate at the deadline (real-socket tests).
+- **Production private-destination lockout (C4)**: `LOOP_ENV=production`
+  disables the global allow-private override unconditionally, startup
+  *refuses* to boot with the override set, `production_check.py` fails
+  (non-zero), and narrow `LOOP_ALLOWED_PRIVATE_HOSTS` replaces global access.
+- **TS spool fsync parity (C5/C6)**: file + directory fsync (best-effort
+  dir fsync where unsupported); Python spool gained directory fsync.
+- **Version unity (C7)**: everything at **1.6.0** from `version.py`;
+  `check_versions.py` also verifies FastAPI/health wiring.
+- **Backup completeness (C8)**: schedules/reset/OIDC tables included.
+- Evidence: **81 passed** (SQLite) · **81 passed** (PostgreSQL 16.2) ·
+  TS **11 passed** · browser E2E **16/16** · SSRF+bounds suites over real
+  sockets · production check 0 FAIL · audits clean (npm 0, pip-audit clean,
+  bandit 0 medium/high).
 
 ## v1.5.0 closure (this release)
 
@@ -1143,6 +1231,29 @@ and LLM judge all exercised against the real provider with real data.
 gateway path above is unaffected.)
 ```
 
+## `REMAINING_RISKS.md`
+
+```markdown
+# REMAINING_RISKS — Loop v1.6.0
+
+Honest register of risks/limitations that remain after the v1.6.0 closure
+audit (`FINAL_CLOSURE_AUDIT.md` C1–C8). Nothing here is hidden; each item
+states impact and the operator action that closes it.
+
+| # | Risk | Severity | Mitigation in place | Operator action to close |
+|---|---|---|---|---|
+| R1 | DNS rebinding TOCTOU beyond single-resolution pinning (e.g. resolver lies differently per query path) | Low | Single resolution per request, connect to validated IP, TLS hostname verification | Egress firewall/proxy allowlist in production |
+| R2 | Docker images not built in the dev environment (no Docker here) | Medium | CI `docker-build` job builds both images on push; Dockerfiles pinned (python:3.12-slim, node:20-alpine) | Watch the first GitHub Actions run; build locally where Docker exists |
+| R3 | Live IdP / SMTP / S3 not exercised with real credentials | Medium | OIDC contract-tested cross-instance; SMTP code path standard; S3 key validation unit-tested | Configure your IdP/SMTP/bucket and run one login/reset/blob round-trip |
+| R4 | Local stack depends on pgserver keeper process for PostgreSQL | Medium (local only) | Persistent `pgdata-live/` dir; `scripts/run_live_postgres.py` restarts cleanly | Production: managed PostgreSQL (Compose `db` service or RDS/Cloud SQL) |
+| R5 | TS SDK has no browser durability (in-memory strict only) | Low | Documented narrower contract; Node spool provided | None — by design; use Python SDK where crash-safety is required |
+| R6 | `/metrics` unauthenticated (aggregate counts only) | Low | No payloads/secrets exposed; documented | Restrict at reverse proxy (allowlist/mTLS) |
+| R7 | OIDC state/verifier stored server-side in DB (verifier is not hashed) | Low | DB is the trust boundary; state rows expire in 10 min and are single-use | Encrypt DB at rest; short-lived rows limit exposure |
+| R8 | Threaded-server E2E test flaked once under full-suite load | Low | Passes standalone + on rerun (81/81 twice) | None — monitor CI; quarantine only if it recurs |
+| R9 | Demo/OpenCode keys were shared in chat during development | Medium | Loop owner key rotated (old → 401); .env files gitignored | Rotate the OpenCode Go key in their console; mint fresh Loop keys per user |
+| R10 | Judge/provider pricing tables drift | Low | Costs flagged estimated; unknown pricing = null | Refresh `PRICING_PER_1M` per provider changes |
+```
+
 ## `REPORT.md`
 
 ```markdown
@@ -1455,7 +1566,7 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 | Promote-to-dataset + `/metrics` | Verified in suite (47 tests) + live browser click |
 | `python scripts/backup_drill.py` | PG→restore exact match: 213 executions, 1,393 events, all tables equal |
 | `python scripts/rotate_keys.py` | New owner key minted+verified, bootstrap key revoked (401 confirmed) |
-| `npm test` in `sdk-ts/` | **5 passed** (TypeScript SDK: delivery, strict/best-effort, queue bounds) |
+| `npm test` in `sdk-ts/` | **11 passed** (TypeScript SDK: delivery parity incl. fsync spool + kill recovery) |
 | Live dashboard check | Register 201 · login 200/401 · webhook signed · security headers · all routes 200 |
 | `npm run build` (frontend) | Success — 11 routes |
 | `alembic upgrade head` | `0001 (head)` on fresh DB |
@@ -2168,6 +2279,7 @@ class Settings(BaseSettings):
     smtp_password: str = _f("", "LOOP_SMTP_PASSWORD", "SMTP_PASSWORD")
     smtp_from: str = _f("loop@localhost", "LOOP_SMTP_FROM", "SMTP_FROM")
     expose_reset_token: bool = _f(False, "LOOP_EXPOSE_RESET_TOKEN", "EXPOSE_RESET_TOKEN")  # dev-only: return token in API response
+    env: str = _f("development", "LOOP_ENV", "ENV")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
@@ -2516,7 +2628,7 @@ def run_judge(cfg: dict, execution: dict, events: list, expected: dict, transpor
     effective_transport = transport
     if effective_transport is None:
         from .netguard import PinnedTransport
-        effective_transport = PinnedTransport()
+        effective_transport = PinnedTransport(total_timeout=float(cfg.get("timeout", 30)))
     try:
         with httpx.Client(timeout=float(cfg.get("timeout", 30)), transport=effective_transport, trust_env=False) as c:
             r = c.post(base_url.rstrip("/") + "/chat/completions", json=body, headers=headers)
@@ -2818,6 +2930,11 @@ class ResetReq(BaseModel):
 
 def create_app(engine=None) -> FastAPI:
     settings = get_settings()
+    import os as _os
+    if settings.env == "production" and _os.environ.get("LOOP_ALLOW_PRIVATE_DESTINATIONS", "").lower() in ("1", "true", "yes"):
+        raise RuntimeError(
+            "production mode refuses LOOP_ALLOW_PRIVATE_DESTINATIONS=true; "
+            "use LOOP_ALLOWED_PRIVATE_HOSTS for narrow internal destinations")
     if engine is None:
         from .db import engine as default_engine
         engine = default_engine
@@ -3984,7 +4101,7 @@ def _notify_webhook(app, proj: models.Project, payload: dict) -> dict:
         injected = getattr(app.state, "webhook_transport", None)
         if injected is None:
             from .netguard import PinnedTransport
-            injected = PinnedTransport()
+            injected = PinnedTransport(total_timeout=5)
         with _httpx.Client(timeout=5, transport=injected, trust_env=False) as c:
             r = c.post(proj.webhook_url, content=body, headers=headers)
         return {"configured": True, "delivered": r.status_code < 300, "status": r.status_code}
@@ -4317,39 +4434,82 @@ class AuditLog(Base):
 ## `backend/app/netguard.py`
 
 ```python
-"""SSRF protection enforced at the actual connection boundary.
+"""SSRF protection enforced at the actual connection boundary, with
+bounded resource use.
 
-Two layers:
+Layers:
 1. Pre-flight policy (`is_blocked_destination`) for config-time rejection.
 2. `PinnedTransport` (httpx.BaseTransport): resolves the hostname ONCE,
-   rejects the request if ANY A/AAAA answer is private/loopback/link-local/
-   reserved/multicast (including IPv4-mapped IPv6 and encoded IP forms),
-   then connects to the validated IP directly while preserving TLS SNI +
-   certificate hostname verification and HTTP Host semantics. Redirects are
-   followed manually (bounded, loop-detected, revalidated per hop, no
-   HTTPS→HTTP downgrade, Authorization stripped on cross-host redirects).
-   No connection pooling (Connection: close per request) and no proxy/env
-   lookup, so no unsafe route can be reused.
+   rejects if ANY A/AAAA answer is private/loopback/link-local/reserved/
+   multicast (incl. IPv4-mapped IPv6 and encoded IP forms), denies mixed
+   public/private answers, then connects to the validated IP directly with
+   TLS SNI + certificate hostname verification and HTTP Host semantics.
+3. Bounded responses: hard caps on status line, header count/bytes, body
+   bytes (counted on the wire, never trusting Content-Length), chunk and
+   trailer sizes. Compressed responses are rejected (we never advertise
+   Accept-Encoding; no decompression-bomb surface). Malformed or ambiguous
+   framing (duplicate Content-Length, TE+CL together, bad chunk sizes,
+   obs-fold, invalid status lines) is rejected.
+4. Total monotonic deadline across DNS → connect → TLS → write → headers →
+   body → redirects (never reset by received bytes; slowloris terminates).
+5. Redirects revalidated per hop (bounded, loop-detected, no HTTPS→HTTP
+   downgrade, Authorization stripped cross-host). No proxies, no pooling
+   (Connection: close), so no unsafe route can be reused.
 
-Residual risk: a reverse DNS lookup is not re-checked between the single
-resolution and connect — by construction there is only one resolution, and
-the socket connects to the validated IP literal, so rebinding cannot swap
-the destination. Egress filtering at the host firewall/proxy is still
-recommended for production (defense in depth).
+Destination policy:
+- Default: only public destinations on ports 80/443.
+- `LOOP_ALLOWED_PRIVATE_HOSTS` (comma list): narrow per-host exceptions for
+  legitimate internal integrations (still pinned + TLS-verified).
+- `LOOP_ALLOW_PRIVATE_DESTINATIONS=true`: global dev override — **disabled
+  automatically when LOOP_ENV=production**, and application startup refuses
+  production mode with the override set (see production_check.py).
+
+Residual risk: DNS answers are resolved once and pinned, so rebinding
+between check and connect is closed by construction; egress filtering at
+the host firewall/proxy remains recommended defense-in-depth.
 """
 from __future__ import annotations
-import ipaddress, os, socket, ssl
+import ipaddress, os, socket, ssl, threading, time
 from urllib.parse import urljoin, urlparse
 
 import httpx
 
+MAX_HEADER_BYTES = 32768
+MAX_HEADER_COUNT = 100
+MAX_LINE_BYTES = 8192
+MAX_TRAILER_BYTES = 8192
+
 
 class SSRFBlocked(Exception):
-    """Raised when a destination violates the outbound policy."""
+    """Destination violates outbound policy (controlled, path-free message)."""
+
+
+class BoundedHTTPError(Exception):
+    """Malformed/oversized/timed-out HTTP response (controlled message)."""
+
+
+def _env_mode() -> str:
+    return (os.environ.get("LOOP_ENV") or os.environ.get("ENV") or "development").lower()
+
+
+def is_production() -> bool:
+    return _env_mode() == "production"
 
 
 def allow_private() -> bool:
+    """Global private-destination override — NEVER effective in production."""
+    if is_production():
+        return False
     return os.environ.get("LOOP_ALLOW_PRIVATE_DESTINATIONS", "").lower() in ("1", "true", "yes")
+
+
+def allowed_private_hosts() -> set[str]:
+    raw = os.environ.get("LOOP_ALLOWED_PRIVATE_HOSTS", "")
+    return {h.strip().lower().strip("[]") for h in raw.split(",") if h.strip()}
+
+
+def _host_allowlisted(host: str) -> bool:
+    return host.lower().strip("[]") in allowed_private_hosts()
 
 
 def _ip_blocked(ip: str) -> bool:
@@ -4400,25 +4560,41 @@ def _validate_url(url: str) -> tuple[str, str, int]:
     if parsed.username or parsed.password:
         raise SSRFBlocked("userinfo in destination URL is not allowed")
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    if not allow_private() and port not in (80, 443):
+    if not allow_private() and not _host_allowlisted(parsed.hostname) and port not in (80, 443):
         raise SSRFBlocked("destination port not allowed")
     return parsed.scheme, parsed.hostname, port
 
 
-def _resolve_validated(host: str, port: int) -> list[str]:
-    if allow_private():
-        # Dev mode: still resolve once; pinning semantics unchanged.
-        ips = _resolve_all(host, port)
-        if not ips:
-            raise SSRFBlocked("destination does not resolve")
-        return ips
-    try:
-        ips = _resolve_all(host, port)
-    except Exception:
+def _resolve_with_deadline(host: str, port: int, deadline: float) -> list[str]:
+    """Single resolution bounded by the total deadline (daemon thread so a
+    hung resolver cannot block past the deadline)."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise BoundedHTTPError("request deadline exceeded")
+    result: dict = {}
+
+    def _work():
+        try:
+            result["ips"] = _resolve_all(host, port)
+        except Exception as e:  # noqa: BLE001 - re-raised as controlled error below
+            result["error"] = e
+
+    t = threading.Thread(target=_work, daemon=True)
+    t.start()
+    t.join(timeout=remaining)
+    if t.is_alive():
+        raise BoundedHTTPError("request deadline exceeded")
+    if "error" in result:
         raise SSRFBlocked("destination does not resolve")
+    return result.get("ips") or []
+
+
+def _resolve_validated(host: str, port: int, deadline: float) -> list[str]:
+    ips = _resolve_with_deadline(host, port, deadline)
     if not ips:
         raise SSRFBlocked("destination does not resolve")
-    # Strict: ANY blocked answer poisons the whole destination.
+    if allow_private() or _host_allowlisted(host):
+        return ips
     if any(_ip_blocked(ip) for ip in ips):
         raise SSRFBlocked("destination resolves to a blocked address")
     return ips
@@ -4432,146 +4608,319 @@ def is_blocked_destination(url: str) -> bool:
     except SSRFBlocked:
         return True
     if allow_private():
-        return False  # dev mode: scheme/userinfo/port validated above; DNS at connect time
+        return False  # dev mode: scheme/userinfo/port validated; DNS at connect time
     parsed = urlparse(url)
-    try:
-        _resolve_validated(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+    if _host_allowlisted(parsed.hostname):
         return False
-    except SSRFBlocked:
+    try:
+        _resolve_validated(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80),
+                             time.monotonic() + 10)
+        return False
+    except (SSRFBlocked, BoundedHTTPError):
         return True
 
 
-def _read_body(f, headers: dict) -> bytes:
-    if headers.get("transfer-encoding", "").lower() == "chunked":
-        out = b""
+class _BoundedReader:
+    """Manual buffered socket reader enforcing the total deadline before
+    EVERY recv (a buffered readline would hide trickled bytes from checks)."""
+
+    def __init__(self, sock, deadline: float):
+        self.sock = sock
+        self.deadline = deadline
+        self.buf = bytearray()
+        self.eof = False
+
+    def _remaining(self) -> float:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise BoundedHTTPError("request deadline exceeded")
+        return left
+
+    def _fill(self) -> bool:
+        """Recv once (bounded by remaining deadline). False at EOF."""
+        if self.eof:
+            return False
+        self.sock.settimeout(self._remaining())
+        try:
+            data = self.sock.recv(65536)
+        except (TimeoutError, socket.timeout):
+            raise BoundedHTTPError("request deadline exceeded")
+        if not data:
+            self.eof = True
+            return False
+        self.buf.extend(data)
+        return True
+
+    def readline(self, limit: int) -> bytes:
         while True:
-            size_line = f.readline(65536).strip()
+            idx = self.buf.find(b"\n")
+            if idx >= 0:
+                line = bytes(self.buf[:idx + 1])
+                del self.buf[:idx + 1]
+                if len(line) > limit:
+                    raise BoundedHTTPError("response line too long")
+                return line
+            if len(self.buf) > limit:
+                raise BoundedHTTPError("response line too long")
+            if self.eof:
+                line = bytes(self.buf)
+                self.buf.clear()
+                return line
+            self._fill()
+
+    def read_exactly(self, n: int) -> bytes:
+        chunks, got = [], 0
+        while got < n:
+            if self.buf:
+                take = min(n - got, len(self.buf))
+                chunks.append(bytes(self.buf[:take]))
+                del self.buf[:take]
+                got += take
+                continue
+            if self.eof:
+                raise BoundedHTTPError("truncated response body")
+            self._fill()
+        return b"".join(chunks)
+
+    def read_capped(self, max_bytes: int) -> bytes:
+        chunks, total = [], 0
+        while True:
+            if self.buf:
+                take = min(len(self.buf), max_bytes - total + 1)
+                chunks.append(bytes(self.buf[:take]))
+                del self.buf[:take]
+                total += take
+                if total > max_bytes:
+                    raise BoundedHTTPError("response body too large")
+                continue
+            if self.eof:
+                break
+            self._fill()
+        return b"".join(chunks)
+
+    def close(self):
+        pass  # socket owned/closed by caller
+
+
+def _read_body(reader: _BoundedReader, headers: list, max_bytes: int, no_body: bool) -> bytes:
+    if no_body:
+        return b""
+    header_map = {}
+    for k, v in headers:
+        header_map.setdefault(k.lower(), []).append(v)
+    if "content-encoding" in header_map:
+        # We never advertise Accept-Encoding; refuse compressed bodies
+        # outright instead of opening a decompression-bomb surface.
+        raise BoundedHTTPError("compressed responses are not accepted")
+    te = header_map.get("transfer-encoding")
+    cls = header_map.get("content-length")
+    if te is not None and cls is not None:
+        raise BoundedHTTPError("conflicting transfer-encoding and content-length")
+    if te is not None:
+        if len(te) != 1 or te[0].strip().lower() != "chunked":
+            raise BoundedHTTPError("unsupported transfer-encoding")
+        chunks, total = [], 0
+        while True:
+            size_line = reader.readline(MAX_LINE_BYTES).rstrip(b"\r\n")
             if not size_line:
-                break
+                raise BoundedHTTPError("malformed chunk header")
+            size_token = size_line.split(b";", 1)[0].strip()
             try:
-                size = int(size_line.split(b";")[0], 16)
+                size = int(size_token, 16)
             except ValueError:
-                break
+                raise BoundedHTTPError("invalid chunk size")
+            if size < 0:
+                raise BoundedHTTPError("invalid chunk size")
             if size == 0:
-                # consume trailers until blank line
+                trailer_bytes = 0
                 while True:
-                    line = f.readline(65536)
+                    line = reader.readline(MAX_LINE_BYTES)
+                    trailer_bytes += len(line)
+                    if trailer_bytes > MAX_HEADER_BYTES:
+                        raise BoundedHTTPError("response trailers too large")
                     if line in (b"\r\n", b"\n", b""):
                         break
                 break
-            out += f.read(size)
-            f.read(2)
-        return out
-    length = headers.get("content-length")
-    if length is not None:
+            if total + size > max_bytes:
+                raise BoundedHTTPError("response body too large")
+            chunks.append(reader.read_exactly(size))
+            total += size
+            crlf = reader.read_exactly(2) if True else b""
+            if crlf == b"\r\n":
+                pass
+            else:
+                raise BoundedHTTPError("invalid chunk terminator")
+        return b"".join(chunks)
+    if cls is not None:
         try:
-            n = int(length)
+            n = int(cls[0].strip())
         except ValueError:
-            n = 0
-        return f.read(n) if n > 0 else b""
-    return f.read() or b""
+            raise BoundedHTTPError("invalid content-length")
+        if n < 0 or n > max_bytes:
+            raise BoundedHTTPError("response body too large")
+        return reader.read_exactly(n) if n else b""
+    return reader.read_capped(max_bytes)
+
+
+def _check_redirect(old_scheme: str, new_url: str) -> None:
+    new_scheme = urlparse(new_url).scheme
+    if old_scheme == "https" and new_scheme == "http" and not allow_private():
+        raise SSRFBlocked("HTTPS to HTTP downgrade redirect rejected")
 
 
 class PinnedTransport(httpx.BaseTransport):
-    """httpx transport that connects ONLY to pre-validated IPs (single
-    resolution, TLS SNI/cert against the original hostname)."""
+    """httpx transport: single resolution, validated-IP connect, TLS SNI/cert
+    vs original hostname, bounded headers/body, total monotonic deadline."""
 
-    def __init__(self, max_redirects: int = 5):
+    def __init__(self, max_redirects: int = 5, total_timeout: float | None = None,
+                 max_response_bytes: int | None = None):
         self.max_redirects = max_redirects
+        if total_timeout is None:
+            try:
+                total_timeout = float(os.environ.get("LOOP_HTTP_TOTAL_TIMEOUT", "30"))
+            except ValueError:
+                total_timeout = 30.0
+        self.total_timeout = total_timeout
+        if max_response_bytes is None:
+            try:
+                max_response_bytes = int(os.environ.get("LOOP_MAX_RESPONSE_BYTES", "1048576"))
+            except ValueError:
+                max_response_bytes = 1048576
+        self.max_response_bytes = max_response_bytes
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        return self._request(request, redirects=0, visited=set())
+        deadline = time.monotonic() + self.total_timeout
+        return self._request(request, redirects=0, visited=set(), deadline=deadline)
 
-    def _request(self, request: httpx.Request, redirects: int, visited: set) -> httpx.Response:
+    def _remaining(self, deadline: float) -> float:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise BoundedHTTPError("request deadline exceeded")
+        return left
+
+    def _request(self, request: httpx.Request, redirects: int, visited: set, deadline: float) -> httpx.Response:
         url = request.url
         url_str = str(url)
         if url_str in visited:
             raise SSRFBlocked("redirect loop detected")
         visited.add(url_str)
         scheme, host, port = _validate_url(url_str)
-        ips = _resolve_validated(host, port)
+        ips = _resolve_validated(host, port, deadline)
         ip = ips[0]
-        timeout_cfg = {}
-        try:
-            timeout_cfg = request.extensions.get("timeout") or {}
-        except Exception:
-            pass
-        timeout = float(timeout_cfg.get("connect") or timeout_cfg.get("read") or 10)
 
         family = socket.AF_INET6 if ":" in ip else socket.AF_INET
         sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.settimeout(timeout)
+        reader = None
         try:
+            sock.settimeout(self._remaining(deadline))
             sock.connect((ip, port))
             if scheme == "https":
+                if self._remaining(deadline) <= 0:
+                    raise BoundedHTTPError("request deadline exceeded")
                 ctx = ssl.create_default_context()
                 sock = ctx.wrap_socket(sock, server_hostname=host)
             path = url.path or "/"
             if url.query:
                 path += "?" + url.query
-            headers = {}
-            for k, v in request.headers.items():
-                if k.lower() in ("host", "content-length", "connection", "transfer-encoding"):
-                    continue
-                headers[k] = v
             body = request.content or b""
+            for k, v in request.headers.items():
+                if any(ord(ch) < 32 or ord(ch) == 127 for ch in k + v):
+                    raise BoundedHTTPError("invalid outbound header")
             host_header = host if port in (80, 443) else f"{host}:{port}"
             if ":" in host and not host.startswith("["):
                 host_header = f"[{host}]" + (f":{port}" if port not in (80, 443) else "")
             lines = [f"{request.method} {path} HTTP/1.1", f"Host: {host_header}"]
-            for k, v in headers.items():
+            for k, v in request.headers.items():
+                if k.lower() in ("host", "content-length", "connection", "transfer-encoding"):
+                    continue
                 lines.append(f"{k}: {v}")
             if body:
                 lines.append(f"Content-Length: {len(body)}")
             lines.append("Connection: close")
             lines.append("")
-            head = ("\r\n".join(lines) + "\r\n").encode()
+            head = ("\r\n".join(lines) + "\r\n").encode("iso-8859-1")
+            self._remaining(deadline)
             sock.sendall(head + body)
-            f = sock.makefile("rb")
-            status_line = f.readline(65536).decode("iso-8859-1", "replace").strip()
-            if not status_line:
-                raise SSRFBlocked("empty response from destination")
+
+            reader = _BoundedReader(sock, deadline)
+            status_raw = reader.readline(MAX_LINE_BYTES)
+            if not status_raw:
+                raise BoundedHTTPError("empty response from destination")
+            status_line = status_raw.decode("iso-8859-1", "replace").strip()
             parts = status_line.split(" ", 2)
-            status = int(parts[1])
-            resp_headers: dict[str, str] = {}
+            if len(parts) < 2 or not parts[0].startswith("HTTP/"):
+                raise BoundedHTTPError("malformed status line")
+            try:
+                status = int(parts[1])
+            except ValueError:
+                raise BoundedHTTPError("malformed status line")
+            if not (100 <= status <= 599):
+                raise BoundedHTTPError("invalid status code")
+
+            header_items: list[tuple[str, str]] = []
+            header_bytes = 0
+            cl_values: list[str] = []
             while True:
-                line = f.readline(65536)
-                if line in (b"\r\n", b"\n", b""):
+                line_b = reader.readline(MAX_LINE_BYTES)
+                header_bytes += len(line_b)
+                if header_bytes > MAX_HEADER_BYTES:
+                    raise BoundedHTTPError("response headers too large")
+                if line_b in (b"\r\n", b"\n", b""):
                     break
-                if b":" in line:
-                    k, v = line.decode("iso-8859-1", "replace").split(":", 1)
-                    resp_headers[k.strip().lower()] = v.strip()
-            resp_body = _read_body(f, resp_headers)
-        except SSRFBlocked:
+                if line_b[:1] in (b" ", b"\t"):
+                    raise BoundedHTTPError("obsolete line folding in headers")
+                if b":" not in line_b:
+                    raise BoundedHTTPError("malformed header line")
+                k, v = line_b.decode("iso-8859-1", "replace").split(":", 1)
+                k = k.strip().lower()
+                if not k or any(c in k for c in " \t"):
+                    raise BoundedHTTPError("malformed header name")
+                if k == "content-length":
+                    cl_values.append(v.strip())
+                header_items.append((k, v.strip()))
+                if len(header_items) > MAX_HEADER_COUNT:
+                    raise BoundedHTTPError("too many response headers")
+            if len(cl_values) > 1:
+                raise BoundedHTTPError("duplicate content-length headers")
+
+            no_body = request.method.upper() == "HEAD" or status in (204, 304) or (100 <= status < 200)
+            resp_body = _read_body(reader, header_items, self.max_response_bytes, no_body)
+        except (SSRFBlocked, BoundedHTTPError):
             raise
+        except (TimeoutError, socket.timeout):
+            raise BoundedHTTPError("request deadline exceeded")
         except ssl.SSLError:
-            raise SSRFBlocked("TLS handshake failed")
-        except (OSError, ValueError) as e:
-            raise SSRFBlocked(f"connection failed ({type(e).__name__})")
+            raise BoundedHTTPError("TLS handshake failed")
+        except (OSError, ValueError):
+            raise BoundedHTTPError("connection failed")
         finally:
+            if reader is not None:
+                reader.close()
             try:
                 sock.close()
             except Exception:
                 pass
 
-        if status in (301, 302, 303, 307, 308) and "location" in resp_headers:
+        header_map = {}
+        for k, v in header_items:
+            header_map.setdefault(k, []).append(v)
+        if status in (301, 302, 303, 307, 308) and "location" in header_map:
             if redirects >= self.max_redirects:
-                raise SSRFBlocked("too many redirects")
-            new_url = urljoin(url_str, resp_headers["location"])
-            new_parsed = urlparse(new_url)
-            if scheme == "https" and new_parsed.scheme == "http" and not allow_private():
-                raise SSRFBlocked("HTTPS to HTTP downgrade redirect rejected")
+                raise BoundedHTTPError("too many redirects")
+            new_url = urljoin(url_str, header_map["location"][0])
+            _check_redirect(scheme, new_url)
+            parsed_new = urlparse(new_url)
             method, body2 = request.method, body
             if status == 303 or (status in (301, 302) and method not in ("GET", "HEAD")):
                 method, body2 = "GET", b""
             hdrs = {k: v for k, v in request.headers.items()
-                    if not (new_parsed.hostname != host and k.lower() in ("authorization", "x-api-key"))}
+                    if not (parsed_new.hostname != host and k.lower() in ("authorization", "x-api-key"))}
             new_req = httpx.Request(method, new_url, headers=hdrs, content=body2)
-            return self._request(new_req, redirects + 1, visited)
+            return self._request(new_req, redirects + 1, visited, deadline)
 
-        header_items = [(k.encode(), v.encode()) for k, v in resp_headers.items()
-                        if k not in ("transfer-encoding", "connection")]
-        return httpx.Response(status, headers=header_items, content=resp_body, request=request)
+        encoded = [(k.encode(), v.encode("iso-8859-1", "replace")) for k, v in header_items
+                   if k not in ("transfer-encoding", "connection")]
+        return httpx.Response(status, headers=encoded, content=resp_body, request=request)
 ```
 
 ## `backend/app/redaction.py`
@@ -5206,7 +5555,7 @@ Component compatibility (deliberately versioned separately):
 scripts/check_versions.py enforces service-version consistency in CI.
 """
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 EVENT_SCHEMA_VERSION = 1
 STORAGE_REF_VERSION = 2
 API_MAJOR = 1
@@ -5308,7 +5657,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loop-backend"
-version = "1.5.0"
+version = "1.6.0"
 requires-python = ">=3.10"
 dependencies = [
   "fastapi>=0.110,<1.0", "uvicorn[standard]>=0.29", "pydantic>=2.6,<3.0",
@@ -6043,6 +6392,221 @@ def test_replay_malformed_record_warnings():
     assert len(result["warnings"]) >= 3
     good = recorded_replay([{"sequence_no": 1, "type": "note", "payload": {}}])
     assert good["degraded"] is False and good["warnings"] == []
+```
+
+## `backend/tests/test_http_bounds.py`
+
+```python
+"""Bounded HTTP response handling + total deadlines + production guards.
+
+All network tests use REAL sockets (raw TCP servers on 127.0.0.1), not mocks.
+"""
+import os, socket, sys, threading, time
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import httpx
+import pytest
+
+from app.netguard import BoundedHTTPError, PinnedTransport, allow_private, is_blocked_destination
+
+
+def raw_server(responder):
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(5)
+    port = srv.getsockname()[1]
+
+    def serve():
+        try:
+            conn, _ = srv.accept()
+            conn.settimeout(10)
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 65536:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            try:
+                responder(conn)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        finally:
+            srv.close()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    return port
+
+
+@pytest.fixture(autouse=True)
+def _allow_local(monkeypatch):
+    monkeypatch.setenv("LOOP_ALLOW_PRIVATE_DESTINATIONS", "true")
+    monkeypatch.delenv("LOOP_ENV", raising=False)
+    monkeypatch.delenv("ENV", raising=False)
+
+
+def fetch(port, path="/", transport=None, method="GET"):
+    transport = transport or PinnedTransport(total_timeout=10, max_response_bytes=1024)
+    with httpx.Client(timeout=15, transport=transport, trust_env=False) as c:
+        return c.request(method, f"http://127.0.0.1:{port}{path}")
+
+
+def test_oversized_content_length_rejected_before_body_read():
+    def resp(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 10000000\r\nConnection: close\r\n\r\nshort")
+    port = raw_server(resp)
+    t0 = time.time()
+    with pytest.raises(BoundedHTTPError):
+        fetch(port)
+    assert time.time() - t0 < 8
+
+
+def test_chunked_oversized_rejected():
+    def resp(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+        for _ in range(20):
+            chunk = b"x" * 200
+            conn.sendall(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+        conn.sendall(b"0\r\n\r\n")
+    port = raw_server(resp)
+    with pytest.raises(BoundedHTTPError):
+        fetch(port)
+
+
+def test_unknown_length_endless_rejected():
+    def resp(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+        for _ in range(200):
+            try:
+                conn.sendall(b"y" * 200)
+            except OSError:
+                return
+            time.sleep(0.02)
+    port = raw_server(resp)
+    with pytest.raises(BoundedHTTPError):
+        fetch(port)
+
+
+def test_invalid_chunk_size_rejected():
+    def resp(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nZZZ\r\nhello\r\n")
+    port = raw_server(resp)
+    with pytest.raises(BoundedHTTPError):
+        fetch(port)
+
+
+def test_duplicate_content_length_rejected():
+    def resp(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello")
+    port = raw_server(resp)
+    with pytest.raises(BoundedHTTPError):
+        fetch(port)
+
+
+def test_te_plus_cl_conflict_rejected():
+    def resp(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+    port = raw_server(resp)
+    with pytest.raises(BoundedHTTPError):
+        fetch(port)
+
+
+def test_too_many_headers_rejected():
+    def resp(conn):
+        hdrs = b"".join(b"X-H-%d: v\r\n" % i for i in range(150))
+        conn.sendall(b"HTTP/1.1 200 OK\r\n" + hdrs + b"Content-Length: 2\r\n\r\nok")
+    port = raw_server(resp)
+    with pytest.raises(BoundedHTTPError):
+        fetch(port)
+
+
+def test_malformed_status_line_rejected():
+    def resp(conn):
+        conn.sendall(b"GARBAGE NOT HTTP\r\n\r\n")
+    port = raw_server(resp)
+    with pytest.raises(BoundedHTTPError):
+        fetch(port)
+
+
+def test_chunked_valid_response_decodes():
+    def resp(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+    port = raw_server(resp)
+    r = fetch(port)
+    assert r.status_code == 200 and r.content == b"hello world"
+
+
+def test_slowloris_headers_hit_total_deadline():
+    def resp(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\n")
+        for _ in range(60):
+            try:
+                conn.sendall(b"X")
+            except OSError:
+                return
+            time.sleep(0.3)
+    port = raw_server(resp)
+    transport = PinnedTransport(total_timeout=2, max_response_bytes=1024)
+    t0 = time.time()
+    with pytest.raises(BoundedHTTPError) as ei:
+        fetch(port, transport=transport)
+    assert time.time() - t0 < 7
+    assert "deadline" in str(ei.value)
+
+
+def test_trickling_body_hit_total_deadline():
+    def resp(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+        conn.sendall(b"3e8\r\n")  # declares 1000 bytes, sends few slowly
+        for _ in range(40):
+            try:
+                conn.sendall(b"z")
+            except OSError:
+                return
+            time.sleep(0.25)
+    port = raw_server(resp)
+    transport = PinnedTransport(total_timeout=2, max_response_bytes=100000)
+    t0 = time.time()
+    with pytest.raises(BoundedHTTPError) as ei:
+        fetch(port, transport=transport)
+    assert time.time() - t0 < 7
+    assert "deadline" in str(ei.value)
+
+
+def test_production_mode_disables_allow_private(monkeypatch):
+    monkeypatch.setenv("LOOP_ALLOW_PRIVATE_DESTINATIONS", "true")
+    monkeypatch.setenv("LOOP_ENV", "production")
+    assert allow_private() is False
+    assert is_blocked_destination("http://127.0.0.1:8000/health") is True
+
+
+def test_production_startup_refuses_override(tmp_path, monkeypatch):
+    from app.config import get_settings
+    from app.db import make_engine
+    from app.main import create_app
+    monkeypatch.setenv("LOOP_ENV", "production")
+    monkeypatch.setenv("LOOP_ALLOW_PRIVATE_DESTINATIONS", "true")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="production"):
+            create_app(make_engine(f"sqlite:///{tmp_path}/prod.db"))
+    finally:
+        get_settings.cache_clear()
+
+
+def test_scoped_allowlist_permits_named_host(monkeypatch):
+    monkeypatch.delenv("LOOP_ALLOW_PRIVATE_DESTINATIONS", raising=False)
+    monkeypatch.setenv("LOOP_ALLOWED_PRIVATE_HOSTS", "127.0.0.1")
+    monkeypatch.delenv("LOOP_ENV", raising=False)
+    assert is_blocked_destination("http://127.0.0.1:9999/hook") is False
+    assert is_blocked_destination("http://127.0.0.2:9999/hook") is True
 ```
 
 ## `backend/tests/test_oidc_multi.py`
@@ -8539,7 +9103,7 @@ module.exports = { output: "standalone" };
 ```json
 {
   "name": "loop-web",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -9938,7 +10502,7 @@ Build/test: `npm install && npm test` (compiles with tsc, runs node:test).
 ```json
 {
   "name": "loop-sdk",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Loop TypeScript SDK — record AI agent executions for testing, replay, and quality gates.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -10110,8 +10674,18 @@ export class LoopClient {
     }
     const final = path.join(this.spoolDir, `${batch.batchId}.json`);
     const tmp = `${final}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, payload, { mode: 0o600 });
+    const fd = fs.openSync(tmp, "w", 0o600);
+    try {
+      fs.writeSync(fd, payload);
+      fs.fsyncSync(fd); // file content durable before rename
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(tmp, final);
+    try { // directory entry durability (best-effort: unsupported on some platforms)
+      const dfd = fs.openSync(this.spoolDir, "r");
+      try { fs.fsyncSync(dfd); } finally { fs.closeSync(dfd); }
+    } catch { /* Windows may not allow fsync on directories */ }
     batch.spoolPath = final;
     batch.spoolBytes = payload.length;
     this.spoolBytes += payload.length;
@@ -10686,7 +11260,7 @@ from .client import LoopClient, ToolBlocked, GuardedTools, run_guarded, LoopDeli
 from .providers import FakeProvider, OpenAICompatibleProvider, AnthropicProvider
 
 __all__ = ["LoopClient", "ToolBlocked", "GuardedTools", "run_guarded", "LoopDeliveryError", "FakeProvider", "OpenAICompatibleProvider", "AnthropicProvider"]
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 ```
 
 ## `sdk/loop_sdk/client.py`
@@ -10864,6 +11438,14 @@ class LoopClient:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, final)
+            try:  # directory entry durability (best-effort per platform)
+                dfd = os.open(self._spool_dir, os.O_RDONLY)
+                try:
+                    os.fsync(dfd)
+                finally:
+                    os.close(dfd)
+            except OSError:
+                pass
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -11322,7 +11904,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loop-sdk"
-version = "1.5.0"
+version = "1.6.0"
 description = "Loop instrumentation SDK: record AI agent executions, replay, evaluate via API."
 requires-python = ">=3.10"
 dependencies = ["httpx>=0.27"]

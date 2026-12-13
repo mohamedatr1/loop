@@ -268,6 +268,11 @@ class ResetReq(BaseModel):
 
 def create_app(engine=None) -> FastAPI:
     settings = get_settings()
+    import os as _os
+    if settings.env == "production" and _os.environ.get("LOOP_ALLOW_PRIVATE_DESTINATIONS", "").lower() in ("1", "true", "yes"):
+        raise RuntimeError(
+            "production mode refuses LOOP_ALLOW_PRIVATE_DESTINATIONS=true; "
+            "use LOOP_ALLOWED_PRIVATE_HOSTS for narrow internal destinations")
     if engine is None:
         from .db import engine as default_engine
         engine = default_engine
@@ -1434,7 +1439,7 @@ def _notify_webhook(app, proj: models.Project, payload: dict) -> dict:
         injected = getattr(app.state, "webhook_transport", None)
         if injected is None:
             from .netguard import PinnedTransport
-            injected = PinnedTransport()
+            injected = PinnedTransport(total_timeout=5)
         with _httpx.Client(timeout=5, transport=injected, trust_env=False) as c:
             r = c.post(proj.webhook_url, content=body, headers=headers)
         return {"configured": True, "delivered": r.status_code < 300, "status": r.status_code}

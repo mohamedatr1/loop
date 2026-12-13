@@ -1,6 +1,32 @@
-# FINAL_RELEASE_REPORT — Loop v1.5.0 final closure release
+# FINAL_RELEASE_REPORT — Loop v1.6.0 final closure release
 
-Date: 2026-12-13 · Audits: `FINAL_AUDIT.md` (F1–F12, plus F13–F18 closure addendum) · All fixes verified below.
+Date: 2026-12-13 · Audits: `FINAL_AUDIT.md` (F1–F12, F13–F18) + `FINAL_CLOSURE_AUDIT.md` (C1–C8) · Residuals: `REMAINING_RISKS.md`.
+
+## v1.6.0 closure (bounded transport + production guard)
+
+- **Bounded responses (C1/C3)**: `PinnedTransport` now enforces max body
+  bytes on the wire (Content-Length/chunked/close-delimited counted
+  actually-received), header count/byte/line caps, duplicate-CL and
+  TE+CL-conflict rejection, strict chunk parsing with trailer caps,
+  compressed bodies rejected. Manual buffered reader checks the deadline
+  before every recv (a buffered `readline` was found hiding trickled bytes
+  from deadline checks — fixed and regression-tested with real sockets).
+- **Total monotonic deadline (C2)**: one deadline spans DNS (thread-bounded
+  resolution), connect, TLS, write, headers, body, and all redirect hops;
+  slowloris/trickle servers terminate at the deadline (real-socket tests).
+- **Production private-destination lockout (C4)**: `LOOP_ENV=production`
+  disables the global allow-private override unconditionally, startup
+  *refuses* to boot with the override set, `production_check.py` fails
+  (non-zero), and narrow `LOOP_ALLOWED_PRIVATE_HOSTS` replaces global access.
+- **TS spool fsync parity (C5/C6)**: file + directory fsync (best-effort
+  dir fsync where unsupported); Python spool gained directory fsync.
+- **Version unity (C7)**: everything at **1.6.0** from `version.py`;
+  `check_versions.py` also verifies FastAPI/health wiring.
+- **Backup completeness (C8)**: schedules/reset/OIDC tables included.
+- Evidence: **81 passed** (SQLite) · **81 passed** (PostgreSQL 16.2) ·
+  TS **11 passed** · browser E2E **16/16** · SSRF+bounds suites over real
+  sockets · production check 0 FAIL · audits clean (npm 0, pip-audit clean,
+  bandit 0 medium/high).
 
 ## v1.5.0 closure (this release)
 

@@ -66,7 +66,7 @@ def run_judge(cfg: dict, execution: dict, events: list, expected: dict, transpor
     effective_transport = transport
     if effective_transport is None:
         from .netguard import PinnedTransport
-        effective_transport = PinnedTransport()
+        effective_transport = PinnedTransport(total_timeout=float(cfg.get("timeout", 30)))
     try:
         with httpx.Client(timeout=float(cfg.get("timeout", 30)), transport=effective_transport, trust_env=False) as c:
             r = c.post(base_url.rstrip("/") + "/chat/completions", json=body, headers=headers)

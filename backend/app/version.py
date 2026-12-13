@@ -8,7 +8,7 @@ Component compatibility (deliberately versioned separately):
 scripts/check_versions.py enforces service-version consistency in CI.
 """
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 EVENT_SCHEMA_VERSION = 1
 STORAGE_REF_VERSION = 2
 API_MAJOR = 1

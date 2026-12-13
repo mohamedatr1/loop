@@ -170,6 +170,14 @@ class LoopClient:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, final)
+            try:  # directory entry durability (best-effort per platform)
+                dfd = os.open(self._spool_dir, os.O_RDONLY)
+                try:
+                    os.fsync(dfd)
+                finally:
+                    os.close(dfd)
+            except OSError:
+                pass
         except BaseException:
             try:
                 os.unlink(tmp)

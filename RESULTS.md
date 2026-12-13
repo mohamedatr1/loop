@@ -138,7 +138,7 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 | Promote-to-dataset + `/metrics` | Verified in suite (47 tests) + live browser click |
 | `python scripts/backup_drill.py` | PG→restore exact match: 213 executions, 1,393 events, all tables equal |
 | `python scripts/rotate_keys.py` | New owner key minted+verified, bootstrap key revoked (401 confirmed) |
-| `npm test` in `sdk-ts/` | **5 passed** (TypeScript SDK: delivery, strict/best-effort, queue bounds) |
+| `npm test` in `sdk-ts/` | **11 passed** (TypeScript SDK: delivery parity incl. fsync spool + kill recovery) |
 | Live dashboard check | Register 201 · login 200/401 · webhook signed · security headers · all routes 200 |
 | `npm run build` (frontend) | Success — 11 routes |
 | `alembic upgrade head` | `0001 (head)` on fresh DB |

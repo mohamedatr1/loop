@@ -151,8 +151,18 @@ export class LoopClient {
     }
     const final = path.join(this.spoolDir, `${batch.batchId}.json`);
     const tmp = `${final}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, payload, { mode: 0o600 });
+    const fd = fs.openSync(tmp, "w", 0o600);
+    try {
+      fs.writeSync(fd, payload);
+      fs.fsyncSync(fd); // file content durable before rename
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(tmp, final);
+    try { // directory entry durability (best-effort: unsupported on some platforms)
+      const dfd = fs.openSync(this.spoolDir, "r");
+      try { fs.fsyncSync(dfd); } finally { fs.closeSync(dfd); }
+    } catch { /* Windows may not allow fsync on directories */ }
     batch.spoolPath = final;
     batch.spoolBytes = payload.length;
     this.spoolBytes += payload.length;
