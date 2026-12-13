@@ -122,7 +122,7 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 |---|---|
 | `python -m pytest backend/tests sdk/tests -q` | **81 passed** (SQLite; incl. SSRF/OIDC-multi/spool/hardening suites) |
 | `python scripts/run_postgres_tests.py` | **81 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
-| `python scripts/check_versions.py` | OK — all packages at 1.5.0 from single source |
+| `python scripts/check_versions.py` | OK — all packages at 1.6.0 from single source (`backend/app/version.py`) |
 | `bandit -r backend/app` | 0 medium/high (2 low) |
 | SDK reliability | Python 16 tests (stable IDs, strict retention, spool kill/corruption recovery); TS 11 tests (parity incl. spool kill/recovery) |
 | SSRF/OIDC closure | Pinned-IP transport + DB-backed OIDC state adversarial suites pass (test_ssrf, test_oidc_multi) |

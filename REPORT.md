@@ -132,7 +132,7 @@ hidden — route indeterminate results to human review in your workflow.
 | Clean install + migrations (SQLite + PostgreSQL) | VERIFIED |
 | SDK functional; nested traces in order | VERIFIED |
 | Deterministic evaluators | VERIFIED |
-| LLM judge with provenance, fail-to-indeterminate | VERIFIED (contract tests; live endpoint untested — no credentials) |
+| LLM judge with provenance, fail-to-indeterminate | VERIFIED (contract tests + live pass vs muse-ember-1.1-free, score 0.9/confidence 0.75 — see REAL_PROVIDER_E2E.md) |
 | Versioned datasets incl. import/export roundtrip | VERIFIED |
 | Recorded replay without side effects | VERIFIED |
 | Live rerun safety controls | VERIFIED |
@@ -156,7 +156,7 @@ hidden — route indeterminate results to human review in your workflow.
 | Prometheus `/metrics` (counts only) | VERIFIED |
 | Real-browser dashboard E2E (Playwright click-through) | VERIFIED — caught & fixed a real CORS bug |
 | Visual dataset editor, audit viewer, execution search, password reset | VERIFIED (tests + browser E2E 16/16) |
-| SSRF pinned-IP transport + DNS-rebinding/multi-instance OIDC + TS spool | VERIFIED (adversarial suites; see FINAL_RELEASE_REPORT v1.5.0 closure) |
+| SSRF pinned-IP transport + DNS-rebinding/multi-instance OIDC + TS spool | VERIFIED (adversarial suites; see FINAL_CLOSURE_AUDIT + FINAL_RELEASE_REPORT v1.6.0 closure) |
 | Payload offload (local FS) transparency | VERIFIED (S3 backend implemented, untested without bucket/boto3) |
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |

@@ -1,6 +1,6 @@
 # Loop — Complete Project (docs + codebase)
 
-Generated: 2026-12-13 00:31 UTC by `scripts/generate_all_project.py`.
+Generated: 2026-12-13 01:04 UTC by `scripts/generate_all_project.py`.
 
 Excludes caches/temp/binaries/lockfiles and ALL secret files (`.env`, `.env.provider`, `.dev-creds.txt`, `pg_uri_live.txt`) — configure real secrets from `.env.example` / `.env.production.example`.
 
@@ -642,7 +642,7 @@ Single FastAPI process + Postgres. No Kafka/Redis/K8s without measured need (spe
 
 ```markdown
 # 0002 Storage & replay semantics
-Payloads stored as JSON columns in Postgres for the controlled-deployment scope; object-storage offload is a documented extension point (payload size limits enforced at ingestion instead). Recorded replay = pure function of stored events (zero external I/O). Server "live" mode = controlled simulation with recorded model outputs + tool allowlist/mock policy; real agent code executes SDK-side via GuardedTools. This keeps the server incapable of executing recorded tool calls against production systems.
+Payloads stored as JSON columns in Postgres; oversized payloads are offloaded since v1.4 to content-addressed, per-project-namespaced storage (v2 references, digest-verified, traversal-proof — see SECURITY.md/storage.py; S3 backend validated, local FS verified). Recorded replay = pure function of stored events (zero external I/O). Server "live" mode = controlled simulation with recorded model outputs + tool/destination allowlist/mock policy; real agent code executes SDK-side via GuardedTools. This keeps the server incapable of executing recorded tool calls against production systems.
 ```
 
 ## `FINAL_AUDIT.md`
@@ -1391,7 +1391,7 @@ hidden — route indeterminate results to human review in your workflow.
 | Clean install + migrations (SQLite + PostgreSQL) | VERIFIED |
 | SDK functional; nested traces in order | VERIFIED |
 | Deterministic evaluators | VERIFIED |
-| LLM judge with provenance, fail-to-indeterminate | VERIFIED (contract tests; live endpoint untested — no credentials) |
+| LLM judge with provenance, fail-to-indeterminate | VERIFIED (contract tests + live pass vs muse-ember-1.1-free, score 0.9/confidence 0.75 — see REAL_PROVIDER_E2E.md) |
 | Versioned datasets incl. import/export roundtrip | VERIFIED |
 | Recorded replay without side effects | VERIFIED |
 | Live rerun safety controls | VERIFIED |
@@ -1415,7 +1415,7 @@ hidden — route indeterminate results to human review in your workflow.
 | Prometheus `/metrics` (counts only) | VERIFIED |
 | Real-browser dashboard E2E (Playwright click-through) | VERIFIED — caught & fixed a real CORS bug |
 | Visual dataset editor, audit viewer, execution search, password reset | VERIFIED (tests + browser E2E 16/16) |
-| SSRF pinned-IP transport + DNS-rebinding/multi-instance OIDC + TS spool | VERIFIED (adversarial suites; see FINAL_RELEASE_REPORT v1.5.0 closure) |
+| SSRF pinned-IP transport + DNS-rebinding/multi-instance OIDC + TS spool | VERIFIED (adversarial suites; see FINAL_CLOSURE_AUDIT + FINAL_RELEASE_REPORT v1.6.0 closure) |
 | Payload offload (local FS) transparency | VERIFIED (S3 backend implemented, untested without bucket/boto3) |
 | CLI + Web UI vs real backend; services running | VERIFIED |
 | PostgreSQL test run | VERIFIED (pgserver PostgreSQL 16.2, no Docker) |
@@ -1550,7 +1550,7 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 |---|---|
 | `python -m pytest backend/tests sdk/tests -q` | **81 passed** (SQLite; incl. SSRF/OIDC-multi/spool/hardening suites) |
 | `python scripts/run_postgres_tests.py` | **81 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
-| `python scripts/check_versions.py` | OK — all packages at 1.5.0 from single source |
+| `python scripts/check_versions.py` | OK — all packages at 1.6.0 from single source (`backend/app/version.py`) |
 | `bandit -r backend/app` | 0 medium/high (2 low) |
 | SDK reliability | Python 16 tests (stable IDs, strict retention, spool kill/corruption recovery); TS 11 tests (parity incl. spool kill/recovery) |
 | SSRF/OIDC closure | Pinned-IP transport + DB-backed OIDC state adversarial suites pass (test_ssrf, test_oidc_multi) |
