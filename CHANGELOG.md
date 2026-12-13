@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.6.1 — 2026-12-13
+
+- DNS resolution bounded by a fixed worker pool (8) + pending cap (16)
+  with fail-fast rejection — no unbounded resolver threads.
+- Socket timeout refreshed with the *remaining* deadline before TLS and
+  write stages; manual buffered reader checks the deadline per recv
+  (slowloris/trickle tests over real sockets).
+- Release-report contradictions cleaned (OIDC state, TS spool, DNS
+  residuals now state one current truth; older sections marked superseded).
+
+## v1.6.0 — 2026-12-13 (final security closure)
+
+- **SSRF/DNS-rebinding closed at the connection boundary**: pinned-IP
+  transport with TLS hostname verification, per-hop redirect revalidation,
+  strict destination policy (mixed answers denied), bounded responses and
+  a total monotonic deadline.
+- **OIDC state in PostgreSQL**: one-time, PKCE-bound, nonce-checked,
+  atomic consumption — multi-instance safe, fail-closed on store outage.
+- **TypeScript SDK persistent spool** with crash recovery (process-kill
+  tested); Python/TS delivery contracts now at parity.
+- **Version unity**: single source of truth (`backend/app/version.py`),
+  all packages aligned, `scripts/check_versions.py` gate in CI.
+- Backup completeness (schedules/reset/OIDC tables), cross-tenant test
+  sweep, MIT LICENSE. See `FINAL_RELEASE_REPORT.md`.
+
 ## v1.5.0 — 2026-12-13 (final security closure)
 
 - **SSRF/DNS-rebinding closed at the connection boundary**: pinned-IP

@@ -1,6 +1,6 @@
 {
   "name": "loop-sdk",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Loop TypeScript SDK — record AI agent executions for testing, replay, and quality gates.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

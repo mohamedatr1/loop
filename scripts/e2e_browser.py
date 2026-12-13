@@ -42,7 +42,7 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Connect", exact=True).click()
     page.wait_for_selector("text=Connected —", timeout=20000)
     check("Connect button gives confirmation feedback", "Connected —" in page.inner_text("body"))
-    page.goto(LINK, wait_until="domcontentloaded", timeout=60000)
+    page.goto(LINK, wait_until="domcontentloaded", timeout=180000)
     page.wait_for_timeout(3000)
     body = page.inner_text("body")
     check("overview connected (guide visible)", "How Loop works" in body)

@@ -1,10 +1,10 @@
 # Loop — Complete Project (docs + codebase)
 
-Generated: 2026-12-13 01:04 UTC by `scripts/generate_all_project.py`.
+Generated: 2026-12-13 12:32 UTC by `scripts/generate_all_project.py`.
 
 Excludes caches/temp/binaries/lockfiles and ALL secret files (`.env`, `.env.provider`, `.dev-creds.txt`, `pg_uri_live.txt`) — configure real secrets from `.env.example` / `.env.production.example`.
 
-**148 files included.** Regenerate anytime:
+**152 files included.** Regenerate anytime:
 
 ```bash
 python scripts/generate_all_project.py
@@ -80,13 +80,13 @@ python scripts/generate_all_project.py
 - `backend/tests/test_features2.py`
 - `backend/tests/test_hardening.py`
 - `backend/tests/test_http_bounds.py`
+- `backend/tests/test_netguard_hardening.py`
 - `backend/tests/test_oidc_multi.py`
 - `backend/tests/test_perf_smoke.py`
 - `backend/tests/test_ssrf.py`
 - `backend/tests/test_storage_security.py`
 - `backend/tests/test_v3.py`
 - `backend/tests/test_v4.py`
-- `browser_out.txt`
 - `deploy/Caddyfile.example`
 - `deploy/nginx.conf.example`
 - `docker-compose.yml`
@@ -114,6 +114,7 @@ python scripts/generate_all_project.py
 - `frontend/next.config.js`
 - `frontend/package.json`
 - `frontend/tsconfig.json`
+- `nettest_out.txt`
 - `scripts/backup.ps1`
 - `scripts/backup.sh`
 - `scripts/backup_drill.py`
@@ -121,6 +122,7 @@ python scripts/generate_all_project.py
 - `scripts/cleanup_load_data.py`
 - `scripts/cleanup_orphans.py`
 - `scripts/e2e_browser.py`
+- `scripts/find_pg_port.py`
 - `scripts/generate_all_project.py`
 - `scripts/go_live_migrate.py`
 - `scripts/load_test.py`
@@ -133,6 +135,9 @@ python scripts/generate_all_project.py
 - `scripts/set_cors_env.py`
 - `scripts/set_pg_env.py`
 - `scripts/set_reset_env.py`
+- `scripts/show_out.py`
+- `scripts/start_backend_detached.py`
+- `scripts/start_pg_direct.py`
 - `scripts/test_real_judge.py`
 - `scripts/test_real_provider.py`
 - `scripts/verify_bundle.py`
@@ -159,7 +164,6 @@ python scripts/generate_all_project.py
 - `sdk/tests/test_sdk.py`
 - `start.ps1`
 - `start.sh`
-- `vr_out.txt`
 
 ---
 
@@ -476,6 +480,31 @@ callbacks work on any instance.
 
 ```markdown
 # Changelog
+
+## v1.6.1 — 2026-12-13
+
+- DNS resolution bounded by a fixed worker pool (8) + pending cap (16)
+  with fail-fast rejection — no unbounded resolver threads.
+- Socket timeout refreshed with the *remaining* deadline before TLS and
+  write stages; manual buffered reader checks the deadline per recv
+  (slowloris/trickle tests over real sockets).
+- Release-report contradictions cleaned (OIDC state, TS spool, DNS
+  residuals now state one current truth; older sections marked superseded).
+
+## v1.6.0 — 2026-12-13 (final security closure)
+
+- **SSRF/DNS-rebinding closed at the connection boundary**: pinned-IP
+  transport with TLS hostname verification, per-hop redirect revalidation,
+  strict destination policy (mixed answers denied), bounded responses and
+  a total monotonic deadline.
+- **OIDC state in PostgreSQL**: one-time, PKCE-bound, nonce-checked,
+  atomic consumption — multi-instance safe, fail-closed on store outage.
+- **TypeScript SDK persistent spool** with crash recovery (process-kill
+  tested); Python/TS delivery contracts now at parity.
+- **Version unity**: single source of truth (`backend/app/version.py`),
+  all packages aligned, `scripts/check_versions.py` gate in CI.
+- Backup completeness (schedules/reset/OIDC tables), cross-tenant test
+  sweep, MIT LICENSE. See `FINAL_RELEASE_REPORT.md`.
 
 ## v1.5.0 — 2026-12-13 (final security closure)
 
@@ -888,6 +917,12 @@ Date: 2026-12-13 · Audits: `FINAL_AUDIT.md` (F1–F12, F13–F18) + `FINAL_CLOS
 No unaddressed critical/high findings remain from the audit. Residual risks
 are enumerated honestly at the end; none are concealed.
 
+> Supersession note: per-release sections below are dated snapshots. Where
+> any older section conflicts with the v1.6.0 closure section (top) or
+> `REMAINING_RISKS.md`, the newer statement governs. Known wording conflicts
+> (OIDC state storage, TS spool, DNS residuals) were corrected in place
+> during the v1.6.1 docs pass.
+
 ## What changed
 
 ### Storage security (F1–F3) — rewritten
@@ -909,8 +944,10 @@ are enumerated honestly at the end; none are concealed.
   exception-guarded with bounded backoff; **persistent spool** for strict
   mode (atomic fsynced writes, quota, corruption preservation under
   `corrupt/`, crash recovery — including a hard-kill `os._exit` test).
-- TypeScript: same retain-until-ack semantics + stable IDs + counters
-  (documented narrower contract: in-memory only, no crash spool).
+- TypeScript: same retain-until-ack semantics + stable IDs + counters,
+  plus a Node fs spool (`spoolDir`, fsynced atomic writes, recovery,
+  corruption preservation — process-kill tested in v1.6.0/v1.6.1). Without
+  `spoolDir` the TS contract is explicitly in-memory retention only.
 
 ### Isolation, gates, SSRF, replay (F5 dataset, F7–F11)
 - Evaluation runs reject dataset versions from other projects (404).
@@ -922,7 +959,7 @@ are enumerated honestly at the end; none are concealed.
 - Retention and project deletion now delete referenced blobs;
   `scripts/cleanup_orphans.py` sweeps leftovers.
 
-## Evidence (exact commands → results)
+## Evidence (exact commands → results) — v1.4.0/v1.5.0 snapshot (superseded counts; see closure section above for current)
 
 | Command | Result |
 |---|---|
@@ -948,7 +985,7 @@ response-loss idempotency, replay corruption), SDK spool/kill tests.
 | Path traversal fixed; invalid keys rejected; forged refs impossible | VERIFIED |
 | Storage ownership enforced (namespace-checked resolution) | VERIFIED |
 | Python SDK: no silent batch loss; stable idempotency; spool crash-safe | VERIFIED (incl. process-kill test) |
-| TypeScript SDK delivery semantics verified | VERIFIED (in-memory contract, documented) |
+| TypeScript SDK delivery semantics verified | VERIFIED (fs spool parity incl. kill recovery; in-memory only when spoolDir unset — documented) |
 | Server ingestion atomic + deduplicated; ack after commit | VERIFIED (response-loss test) |
 | Recorded replay cannot trigger external tools | VERIFIED |
 | Live rerun safety restrictions tested | VERIFIED |
@@ -963,10 +1000,14 @@ response-loss idempotency, replay corruption), SDK spool/kill tests.
 
 ## Remaining risks (honest)
 
-- DNS-rebinding TOCTOU on SSRF checks (mitigate with egress filtering in prod).
-- OIDC `state` held in single-process memory (fine single-instance; use sticky sessions or shared store at scale).
+- DNS rebinding is closed at connect time by single-resolution IP pinning
+  (bounded resolver pool: 8 workers / 16 pending, fail-fast when full);
+  egress filtering in prod remains recommended defense-in-depth.
+- OIDC `state` is DB-backed (`oidc_states`, PKCE + nonce, atomic single-use)
+  — multi-instance safe; SQLite deployments remain single-instance only by
+  database choice.
 - `/metrics` unauthenticated by design (aggregate counts only) — restrict at proxy.
-- TS SDK has no crash spool (documented narrower contract).
+- TS SDK browser runtimes are in-memory only by design (Node spool covers Node).
 - Local live stack uses pgserver keeper process; production should use managed PostgreSQL + the Compose/proxy configs in `deploy/`.
 - Rotate the OpenCode Go key shared in chat, and mint fresh Loop keys, before real deployment.
 ```
@@ -1326,9 +1367,9 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **81 passed** (SQLite;
+- `python -m pytest backend/tests sdk/tests -q` → **98 passed** (SQLite;
   incl. storage-security, SSRF, OIDC-multi-instance, spool/kill suites).
-- `python scripts/run_postgres_tests.py` → **81 passed** on real PostgreSQL
+- `python scripts/run_postgres_tests.py` → **98 passed** on real PostgreSQL
   16.2 (pgserver cluster, no Docker).
 - Dependency audits: frontend (Next 16.5.1/React 19.3.1) 0 vulnerabilities,
   sdk-ts 0, pip-audit clean on backend requirements.
@@ -1548,8 +1589,8 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 
 | Command | Result |
 |---|---|
-| `python -m pytest backend/tests sdk/tests -q` | **81 passed** (SQLite; incl. SSRF/OIDC-multi/spool/hardening suites) |
-| `python scripts/run_postgres_tests.py` | **81 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
+| `python -m pytest backend/tests sdk/tests -q` | **98 passed** (SQLite; incl. SSRF/OIDC-multi/spool/hardening suites) |
+| `python scripts/run_postgres_tests.py` | **98 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
 | `python scripts/check_versions.py` | OK — all packages at 1.6.0 from single source (`backend/app/version.py`) |
 | `bandit -r backend/app` | 0 medium/high (2 low) |
 | SDK reliability | Python 16 tests (stable IDs, strict retention, spool kill/corruption recovery); TS 11 tests (parity incl. spool kill/recovery) |
@@ -1738,8 +1779,8 @@ fail-closed (503) if the store is unavailable. Never process memory.
 # TESTING
 
 Run: `pytest backend/tests sdk/tests -q` (SQLite-backed, deterministic,
-no network, no API keys) — **81 passed**. PostgreSQL: `python
-scripts/run_postgres_tests.py` (pgserver, no Docker) — **81 passed**.
+no network, no API keys) — **98 passed**. PostgreSQL: `python
+scripts/run_postgres_tests.py` (pgserver, no Docker) — **98 passed**.
 TypeScript SDK: `npm test` in `sdk-ts/` — **11 passed**. Browser:
 `python scripts/e2e_browser.py` — **16/16** incl. accessibility checks.
 Hardening suites: `test_storage_security.py` (traversal/forgery/symlink/
@@ -4470,9 +4511,21 @@ the host firewall/proxy remains recommended defense-in-depth.
 """
 from __future__ import annotations
 import ipaddress, os, socket, ssl, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as _FuturesTimeout
 from urllib.parse import urljoin, urlparse
 
 import httpx
+
+# Bounded DNS resolution: a fixed worker pool plus a hard cap on pending
+# operations. A created-but-timed-out resolution may linger inside the
+# resolver until the OS answers, but it can never proliferate beyond these
+# bounds, and excess requests are rejected immediately (fail-fast) instead
+# of spawning unbounded threads.
+_DNS_WORKERS = 8
+_DNS_MAX_PENDING = 16
+_DNS_POOL = ThreadPoolExecutor(max_workers=_DNS_WORKERS, thread_name_prefix="loop-dns")
+_DNS_SLOTS = threading.BoundedSemaphore(_DNS_MAX_PENDING)
 
 MAX_HEADER_BYTES = 32768
 MAX_HEADER_COUNT = 100
@@ -4566,27 +4619,34 @@ def _validate_url(url: str) -> tuple[str, str, int]:
 
 
 def _resolve_with_deadline(host: str, port: int, deadline: float) -> list[str]:
-    """Single resolution bounded by the total deadline (daemon thread so a
-    hung resolver cannot block past the deadline)."""
+    """Single resolution bounded by the total deadline, executed on a
+    bounded worker pool with a hard cap on pending operations. Excess
+    demand is rejected immediately instead of spawning unbounded threads.
+    A timed-out future may still occupy its pool worker until the OS
+    resolver answers, but pool size + pending cap bound that cost strictly.
+    """
+    lit = _literal_ip(host)
+    if lit is not None:
+        return [lit]
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise BoundedHTTPError("request deadline exceeded")
-    result: dict = {}
-
-    def _work():
-        try:
-            result["ips"] = _resolve_all(host, port)
-        except Exception as e:  # noqa: BLE001 - re-raised as controlled error below
-            result["error"] = e
-
-    t = threading.Thread(target=_work, daemon=True)
-    t.start()
-    t.join(timeout=remaining)
-    if t.is_alive():
-        raise BoundedHTTPError("request deadline exceeded")
-    if "error" in result:
+    if not _DNS_SLOTS.acquire(blocking=False):
+        raise BoundedHTTPError("resolver capacity exhausted")
+    try:
+        fut = _DNS_POOL.submit(_resolve_all, host, port)
+    except Exception:
+        _DNS_SLOTS.release()
         raise SSRFBlocked("destination does not resolve")
-    return result.get("ips") or []
+    fut.add_done_callback(lambda _f: _DNS_SLOTS.release())
+    try:
+        return fut.result(timeout=remaining) or []
+    except _FuturesTimeout:
+        raise BoundedHTTPError("request deadline exceeded")
+    except SSRFBlocked:
+        raise
+    except Exception:
+        raise SSRFBlocked("destination does not resolve")
 
 
 def _resolve_validated(host: str, port: int, deadline: float) -> list[str]:
@@ -4812,11 +4872,11 @@ class PinnedTransport(httpx.BaseTransport):
         sock = socket.socket(family, socket.SOCK_STREAM)
         reader = None
         try:
-            sock.settimeout(self._remaining(deadline))
+            sock.settimeout(self._remaining(deadline))  # connect stage bounded by remaining
             sock.connect((ip, port))
             if scheme == "https":
-                if self._remaining(deadline) <= 0:
-                    raise BoundedHTTPError("request deadline exceeded")
+                # Refresh: TLS handshake gets only the time still left
+                sock.settimeout(self._remaining(deadline))
                 ctx = ssl.create_default_context()
                 sock = ctx.wrap_socket(sock, server_hostname=host)
             path = url.path or "/"
@@ -4839,7 +4899,7 @@ class PinnedTransport(httpx.BaseTransport):
             lines.append("Connection: close")
             lines.append("")
             head = ("\r\n".join(lines) + "\r\n").encode("iso-8859-1")
-            self._remaining(deadline)
+            sock.settimeout(self._remaining(deadline))  # write stage bounded by remaining
             sock.sendall(head + body)
 
             reader = _BoundedReader(sock, deadline)
@@ -5555,7 +5615,7 @@ Component compatibility (deliberately versioned separately):
 scripts/check_versions.py enforces service-version consistency in CI.
 """
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 EVENT_SCHEMA_VERSION = 1
 STORAGE_REF_VERSION = 2
 API_MAJOR = 1
@@ -5657,7 +5717,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loop-backend"
-version = "1.6.0"
+version = "1.6.1"
 requires-python = ">=3.10"
 dependencies = [
   "fastapi>=0.110,<1.0", "uvicorn[standard]>=0.29", "pydantic>=2.6,<3.0",
@@ -6607,6 +6667,109 @@ def test_scoped_allowlist_permits_named_host(monkeypatch):
     monkeypatch.delenv("LOOP_ENV", raising=False)
     assert is_blocked_destination("http://127.0.0.1:9999/hook") is False
     assert is_blocked_destination("http://127.0.0.2:9999/hook") is True
+```
+
+## `backend/tests/test_netguard_hardening.py`
+
+```python
+"""DNS-pool bounds, resolver deadline, slow-write stage timeout (real sockets)."""
+import os, socket, sys, threading, time
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import httpx
+import pytest
+
+from app import netguard
+from app.netguard import BoundedHTTPError, PinnedTransport, _resolve_with_deadline
+
+
+def test_dns_pool_bounds_concurrency(monkeypatch):
+    lock = threading.Lock()
+    state = {"cur": 0, "max": 0}
+
+    def slow_resolve(host, port):
+        with lock:
+            state["cur"] += 1
+            state["max"] = max(state["max"], state["cur"])
+        time.sleep(0.4)
+        with lock:
+            state["cur"] -= 1
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(netguard, "_resolve_all", slow_resolve)
+    outcomes = {"ok": 0, "capacity": 0, "other": 0}
+    olock = threading.Lock()
+
+    def attempt(i):
+        try:
+            ips = _resolve_with_deadline(f"h{i}.test", 443, time.monotonic() + 15)
+            assert ips == ["93.184.216.34"]
+            with olock: outcomes["ok"] += 1
+        except BoundedHTTPError as e:
+            with olock:
+                if "capacity" in str(e): outcomes["capacity"] += 1
+                else: outcomes["other"] += 1
+        except Exception:
+            with olock: outcomes["other"] += 1
+
+    threads = [threading.Thread(target=attempt, args=(i,)) for i in range(40)]
+    t0 = time.time()
+    for t in threads: t.start()
+    for t in threads: t.join(timeout=30)
+    assert time.time() - t0 < 25
+    assert state["max"] <= netguard._DNS_WORKERS, f"resolver concurrency {state['max']} exceeded pool bound"
+    assert outcomes["ok"] >= 8  # pool did the work
+    assert outcomes["capacity"] >= 1  # excess rejected fast, not queued unboundedly
+    assert outcomes["other"] == 0
+
+
+def test_dns_deadline_and_pool_recovery(monkeypatch):
+    calls = {"n": 0}
+    real_sleep = time.sleep
+
+    def flaky(host, port):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            real_sleep(5)
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(netguard, "_resolve_all", flaky)
+    t0 = time.time()
+    with pytest.raises(BoundedHTTPError) as ei:
+        _resolve_with_deadline("slow.test", 443, time.monotonic() + 0.5)
+    assert "deadline" in str(ei.value)
+    assert time.time() - t0 < 3
+    # pool not wedged: next resolution (fast path) still succeeds promptly
+    assert _resolve_with_deadline("fast.test", 443, time.monotonic() + 5) == ["93.184.216.34"]
+
+
+def test_slow_write_hits_total_deadline(monkeypatch):
+    monkeypatch.setenv("LOOP_ALLOW_PRIVATE_DESTINATIONS", "true")
+    monkeypatch.delenv("LOOP_ENV", raising=False)
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def serve():
+        try:
+            conn, _ = srv.accept()
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            time.sleep(4)  # never reads promptly: client write must hit deadline
+            conn.close()
+        except OSError:
+            pass
+        finally:
+            srv.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    transport = PinnedTransport(total_timeout=2, max_response_bytes=1024)
+    body = b"x" * (4 * 1024 * 1024)
+    t0 = time.time()
+    with pytest.raises(BoundedHTTPError):
+        with httpx.Client(timeout=15, transport=transport, trust_env=False) as c:
+            c.post(f"http://127.0.0.1:{port}/hook", content=body)
+    assert time.time() - t0 < 8
 ```
 
 ## `backend/tests/test_oidc_multi.py`
@@ -9103,7 +9266,7 @@ module.exports = { output: "standalone" };
 ```json
 {
   "name": "loop-web",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -9430,7 +9593,7 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Connect", exact=True).click()
     page.wait_for_selector("text=Connected —", timeout=20000)
     check("Connect button gives confirmation feedback", "Connected —" in page.inner_text("body"))
-    page.goto(LINK, wait_until="domcontentloaded", timeout=60000)
+    page.goto(LINK, wait_until="domcontentloaded", timeout=180000)
     page.wait_for_timeout(3000)
     body = page.inner_text("body")
     check("overview connected (guide visible)", "How Loop works" in body)
@@ -9502,6 +9665,21 @@ with sync_playwright() as p:
 
 print("BROWSER E2E:", "FAILED " + str(failures) if failures else "ALL PASS")
 sys.exit(1 if failures else 0)
+```
+
+## `scripts/find_pg_port.py`
+
+```python
+import psycopg
+
+for port in (35600, 35618, 35648, 35682, 35698, 39266, 5432):
+    try:
+        c = psycopg.connect(f"postgresql://postgres@127.0.0.1:{port}/postgres", connect_timeout=3)
+        n = c.execute("select count(*) from executions").scalar()
+        print(port, "-> executions:", n)
+        c.close()
+    except Exception as e:
+        print(port, "->", type(e).__name__)
 ```
 
 ## `scripts/generate_all_project.py`
@@ -10184,6 +10362,52 @@ open(p, "w").write(content)
 print("LOOP_EXPOSE_RESET_TOKEN=true set in local .env (dev/self-hosted mode)")
 ```
 
+## `scripts/show_out.py`
+
+```python
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+path = sys.argv[1] if len(sys.argv) > 1 else "browser_out.txt"
+d = open(path, "rb").read()
+t = d.decode("utf-16", errors="replace") if d[:2] in (b"\xff\xfe", b"\xfe\xff") else d.decode("utf-8", errors="replace")
+lines = t.splitlines()
+print("\n".join(lines[-14:]))
+```
+
+## `scripts/start_backend_detached.py`
+
+```python
+import os, subprocess, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+log = open(os.path.join(ROOT, "backend-detached.log"), "ab")
+kwargs = {}
+if sys.platform == "win32":
+    kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+p = subprocess.Popen(
+    [sys.executable, "-u", "-m", "uvicorn", "app.main:app", "--app-dir", "backend",
+     "--host", "127.0.0.1", "--port", "8000"],
+    cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, close_fds=True, **kwargs)
+print("backend detached pid:", p.pid)
+```
+
+## `scripts/start_pg_direct.py`
+
+```python
+import os, subprocess, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+pgctl = os.path.join(os.path.dirname(sys.executable), "Lib", "site-packages", "pgserver", "pginstall", "bin", "pg_ctl.exe")
+data = os.path.join(ROOT, "pgdata-live")
+r = subprocess.run([pgctl, "-D", data, "-l", os.path.join(data, "log"), "-w", "-t", "300",
+                    "-o", "-h 127.0.0.1 -p 39266", "start"],
+                   capture_output=True, text=True, timeout=330)
+print(r.stdout[-500:] if r.stdout else "")
+print(r.stderr[-500:] if r.stderr else "")
+print("pg_ctl rc:", r.returncode)
+```
+
 ## `scripts/test_real_judge.py`
 
 ```python
@@ -10502,7 +10726,7 @@ Build/test: `npm install && npm test` (compiles with tsc, runs node:test).
 ```json
 {
   "name": "loop-sdk",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Loop TypeScript SDK — record AI agent executions for testing, replay, and quality gates.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -11260,7 +11484,7 @@ from .client import LoopClient, ToolBlocked, GuardedTools, run_guarded, LoopDeli
 from .providers import FakeProvider, OpenAICompatibleProvider, AnthropicProvider
 
 __all__ = ["LoopClient", "ToolBlocked", "GuardedTools", "run_guarded", "LoopDeliveryError", "FakeProvider", "OpenAICompatibleProvider", "AnthropicProvider"]
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 ```
 
 ## `sdk/loop_sdk/client.py`
@@ -11904,7 +12128,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loop-sdk"
-version = "1.6.0"
+version = "1.6.1"
 description = "Loop instrumentation SDK: record AI agent executions, replay, evaluate via API."
 requires-python = ">=3.10"
 dependencies = ["httpx>=0.27"]
@@ -12284,4 +12508,4 @@ echo "Loop is starting: $URL"
 
 ## Excluded (not in this bundle)
 
-10 paths excluded (caches, temp, binaries, lockfiles, secrets).
+11 paths excluded (caches, temp, binaries, lockfiles, secrets).

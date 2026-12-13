@@ -64,6 +64,12 @@ Date: 2026-12-13 · Audits: `FINAL_AUDIT.md` (F1–F12, F13–F18) + `FINAL_CLOS
 No unaddressed critical/high findings remain from the audit. Residual risks
 are enumerated honestly at the end; none are concealed.
 
+> Supersession note: per-release sections below are dated snapshots. Where
+> any older section conflicts with the v1.6.0 closure section (top) or
+> `REMAINING_RISKS.md`, the newer statement governs. Known wording conflicts
+> (OIDC state storage, TS spool, DNS residuals) were corrected in place
+> during the v1.6.1 docs pass.
+
 ## What changed
 
 ### Storage security (F1–F3) — rewritten
@@ -85,8 +91,10 @@ are enumerated honestly at the end; none are concealed.
   exception-guarded with bounded backoff; **persistent spool** for strict
   mode (atomic fsynced writes, quota, corruption preservation under
   `corrupt/`, crash recovery — including a hard-kill `os._exit` test).
-- TypeScript: same retain-until-ack semantics + stable IDs + counters
-  (documented narrower contract: in-memory only, no crash spool).
+- TypeScript: same retain-until-ack semantics + stable IDs + counters,
+  plus a Node fs spool (`spoolDir`, fsynced atomic writes, recovery,
+  corruption preservation — process-kill tested in v1.6.0/v1.6.1). Without
+  `spoolDir` the TS contract is explicitly in-memory retention only.
 
 ### Isolation, gates, SSRF, replay (F5 dataset, F7–F11)
 - Evaluation runs reject dataset versions from other projects (404).
@@ -98,7 +106,7 @@ are enumerated honestly at the end; none are concealed.
 - Retention and project deletion now delete referenced blobs;
   `scripts/cleanup_orphans.py` sweeps leftovers.
 
-## Evidence (exact commands → results)
+## Evidence (exact commands → results) — v1.4.0/v1.5.0 snapshot (superseded counts; see closure section above for current)
 
 | Command | Result |
 |---|---|
@@ -124,7 +132,7 @@ response-loss idempotency, replay corruption), SDK spool/kill tests.
 | Path traversal fixed; invalid keys rejected; forged refs impossible | VERIFIED |
 | Storage ownership enforced (namespace-checked resolution) | VERIFIED |
 | Python SDK: no silent batch loss; stable idempotency; spool crash-safe | VERIFIED (incl. process-kill test) |
-| TypeScript SDK delivery semantics verified | VERIFIED (in-memory contract, documented) |
+| TypeScript SDK delivery semantics verified | VERIFIED (fs spool parity incl. kill recovery; in-memory only when spoolDir unset — documented) |
 | Server ingestion atomic + deduplicated; ack after commit | VERIFIED (response-loss test) |
 | Recorded replay cannot trigger external tools | VERIFIED |
 | Live rerun safety restrictions tested | VERIFIED |
@@ -139,9 +147,13 @@ response-loss idempotency, replay corruption), SDK spool/kill tests.
 
 ## Remaining risks (honest)
 
-- DNS-rebinding TOCTOU on SSRF checks (mitigate with egress filtering in prod).
-- OIDC `state` held in single-process memory (fine single-instance; use sticky sessions or shared store at scale).
+- DNS rebinding is closed at connect time by single-resolution IP pinning
+  (bounded resolver pool: 8 workers / 16 pending, fail-fast when full);
+  egress filtering in prod remains recommended defense-in-depth.
+- OIDC `state` is DB-backed (`oidc_states`, PKCE + nonce, atomic single-use)
+  — multi-instance safe; SQLite deployments remain single-instance only by
+  database choice.
 - `/metrics` unauthenticated by design (aggregate counts only) — restrict at proxy.
-- TS SDK has no crash spool (documented narrower contract).
+- TS SDK browser runtimes are in-memory only by design (Node spool covers Node).
 - Local live stack uses pgserver keeper process; production should use managed PostgreSQL + the Compose/proxy configs in `deploy/`.
 - Rotate the OpenCode Go key shared in chat, and mint fresh Loop keys, before real deployment.

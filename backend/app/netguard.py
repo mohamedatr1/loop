@@ -34,9 +34,21 @@ the host firewall/proxy remains recommended defense-in-depth.
 """
 from __future__ import annotations
 import ipaddress, os, socket, ssl, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as _FuturesTimeout
 from urllib.parse import urljoin, urlparse
 
 import httpx
+
+# Bounded DNS resolution: a fixed worker pool plus a hard cap on pending
+# operations. A created-but-timed-out resolution may linger inside the
+# resolver until the OS answers, but it can never proliferate beyond these
+# bounds, and excess requests are rejected immediately (fail-fast) instead
+# of spawning unbounded threads.
+_DNS_WORKERS = 8
+_DNS_MAX_PENDING = 16
+_DNS_POOL = ThreadPoolExecutor(max_workers=_DNS_WORKERS, thread_name_prefix="loop-dns")
+_DNS_SLOTS = threading.BoundedSemaphore(_DNS_MAX_PENDING)
 
 MAX_HEADER_BYTES = 32768
 MAX_HEADER_COUNT = 100
@@ -130,27 +142,34 @@ def _validate_url(url: str) -> tuple[str, str, int]:
 
 
 def _resolve_with_deadline(host: str, port: int, deadline: float) -> list[str]:
-    """Single resolution bounded by the total deadline (daemon thread so a
-    hung resolver cannot block past the deadline)."""
+    """Single resolution bounded by the total deadline, executed on a
+    bounded worker pool with a hard cap on pending operations. Excess
+    demand is rejected immediately instead of spawning unbounded threads.
+    A timed-out future may still occupy its pool worker until the OS
+    resolver answers, but pool size + pending cap bound that cost strictly.
+    """
+    lit = _literal_ip(host)
+    if lit is not None:
+        return [lit]
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise BoundedHTTPError("request deadline exceeded")
-    result: dict = {}
-
-    def _work():
-        try:
-            result["ips"] = _resolve_all(host, port)
-        except Exception as e:  # noqa: BLE001 - re-raised as controlled error below
-            result["error"] = e
-
-    t = threading.Thread(target=_work, daemon=True)
-    t.start()
-    t.join(timeout=remaining)
-    if t.is_alive():
-        raise BoundedHTTPError("request deadline exceeded")
-    if "error" in result:
+    if not _DNS_SLOTS.acquire(blocking=False):
+        raise BoundedHTTPError("resolver capacity exhausted")
+    try:
+        fut = _DNS_POOL.submit(_resolve_all, host, port)
+    except Exception:
+        _DNS_SLOTS.release()
         raise SSRFBlocked("destination does not resolve")
-    return result.get("ips") or []
+    fut.add_done_callback(lambda _f: _DNS_SLOTS.release())
+    try:
+        return fut.result(timeout=remaining) or []
+    except _FuturesTimeout:
+        raise BoundedHTTPError("request deadline exceeded")
+    except SSRFBlocked:
+        raise
+    except Exception:
+        raise SSRFBlocked("destination does not resolve")
 
 
 def _resolve_validated(host: str, port: int, deadline: float) -> list[str]:
@@ -376,11 +395,11 @@ class PinnedTransport(httpx.BaseTransport):
         sock = socket.socket(family, socket.SOCK_STREAM)
         reader = None
         try:
-            sock.settimeout(self._remaining(deadline))
+            sock.settimeout(self._remaining(deadline))  # connect stage bounded by remaining
             sock.connect((ip, port))
             if scheme == "https":
-                if self._remaining(deadline) <= 0:
-                    raise BoundedHTTPError("request deadline exceeded")
+                # Refresh: TLS handshake gets only the time still left
+                sock.settimeout(self._remaining(deadline))
                 ctx = ssl.create_default_context()
                 sock = ctx.wrap_socket(sock, server_hostname=host)
             path = url.path or "/"
@@ -403,7 +422,7 @@ class PinnedTransport(httpx.BaseTransport):
             lines.append("Connection: close")
             lines.append("")
             head = ("\r\n".join(lines) + "\r\n").encode("iso-8859-1")
-            self._remaining(deadline)
+            sock.settimeout(self._remaining(deadline))  # write stage bounded by remaining
             sock.sendall(head + body)
 
             reader = _BoundedReader(sock, deadline)
