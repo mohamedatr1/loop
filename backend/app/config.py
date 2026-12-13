@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     smtp_from: str = _f("loop@localhost", "LOOP_SMTP_FROM", "SMTP_FROM")
     expose_reset_token: bool = _f(False, "LOOP_EXPOSE_RESET_TOKEN", "EXPOSE_RESET_TOKEN")  # dev-only: return token in API response
     env: str = _f("development", "LOOP_ENV", "ENV")
+    metrics_token: str = _f("", "LOOP_METRICS_TOKEN", "METRICS_TOKEN")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 

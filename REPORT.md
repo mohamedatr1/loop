@@ -67,9 +67,9 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **98 passed** (SQLite;
+- `python -m pytest backend/tests sdk/tests -q` → **99 passed** (SQLite;
   incl. storage-security, SSRF, OIDC-multi-instance, spool/kill suites).
-- `python scripts/run_postgres_tests.py` → **98 passed** on real PostgreSQL
+- `python scripts/run_postgres_tests.py` → **99 passed** on real PostgreSQL
   16.2 (pgserver cluster, no Docker).
 - Dependency audits: frontend (Next 16.5.1/React 19.3.1) 0 vulnerabilities,
   sdk-ts 0, pip-audit clean on backend requirements.

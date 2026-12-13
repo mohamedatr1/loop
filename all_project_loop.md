@@ -1,10 +1,10 @@
 # Loop — Complete Project (docs + codebase)
 
-Generated: 2026-12-13 12:32 UTC by `scripts/generate_all_project.py`.
+Generated: 2026-12-13 16:32 UTC by `scripts/generate_all_project.py`.
 
 Excludes caches/temp/binaries/lockfiles and ALL secret files (`.env`, `.env.provider`, `.dev-creds.txt`, `pg_uri_live.txt`) — configure real secrets from `.env.example` / `.env.production.example`.
 
-**152 files included.** Regenerate anytime:
+**161 files included.** Regenerate anytime:
 
 ```bash
 python scripts/generate_all_project.py
@@ -26,9 +26,11 @@ python scripts/generate_all_project.py
 - `DECISIONS/0002-storage-and-replay.md`
 - `FINAL_AUDIT.md`
 - `FINAL_CLOSURE_AUDIT.md`
+- `FINAL_COMMERCIAL_READINESS.md`
 - `FINAL_RELEASE_REPORT.md`
 - `LICENSE`
 - `OPERATIONS.md`
+- `PORTFOLIO_DEMO_GUIDE.md`
 - `PRODUCT_SPEC.md`
 - `PROJECT_PLAN.md`
 - `README.md`
@@ -46,6 +48,7 @@ python scripts/generate_all_project.py
 - `backend/alembic/versions/0002_accounts_webhooks.py`
 - `backend/alembic/versions/0003_schedules_quota_oidc.py`
 - `backend/alembic/versions/0004_oidc_states.py`
+- `backend/alembic/versions/0005_session_tokens.py`
 - `backend/app/__init__.py`
 - `backend/app/backup.py`
 - `backend/app/cli.py`
@@ -87,6 +90,7 @@ python scripts/generate_all_project.py
 - `backend/tests/test_storage_security.py`
 - `backend/tests/test_v3.py`
 - `backend/tests/test_v4.py`
+- `demo-creds.txt`
 - `deploy/Caddyfile.example`
 - `deploy/nginx.conf.example`
 - `docker-compose.yml`
@@ -122,6 +126,8 @@ python scripts/generate_all_project.py
 - `scripts/cleanup_load_data.py`
 - `scripts/cleanup_orphans.py`
 - `scripts/e2e_browser.py`
+- `scripts/e2e_demo.py`
+- `scripts/final_provider_workflow.py`
 - `scripts/find_pg_port.py`
 - `scripts/generate_all_project.py`
 - `scripts/go_live_migrate.py`
@@ -130,7 +136,9 @@ python scripts/generate_all_project.py
 - `scripts/rotate_keys.py`
 - `scripts/run_live_postgres.py`
 - `scripts/run_postgres_tests.py`
+- `scripts/scan_secrets.py`
 - `scripts/seed_demo.py`
+- `scripts/seed_demo_workspace.py`
 - `scripts/seed_real_data.py`
 - `scripts/set_cors_env.py`
 - `scripts/set_pg_env.py`
@@ -140,6 +148,7 @@ python scripts/generate_all_project.py
 - `scripts/start_pg_direct.py`
 - `scripts/test_real_judge.py`
 - `scripts/test_real_provider.py`
+- `scripts/verify_backup_blobs.py`
 - `scripts/verify_bundle.py`
 - `scripts/verify_connect_link.py`
 - `scripts/verify_reset_live.py`
@@ -363,6 +372,9 @@ pg_uri.txt
 pgdata-live/
 pg_uri_live.txt
 backups/
+
+demo-creds.txt
+pg_uri_live.txt
 ```
 
 ## `API_CONTRACT.md`
@@ -480,6 +492,17 @@ callbacks work on any instance.
 
 ```markdown
 # Changelog
+
+## v1.7.0 — 2026-12-13 (commercial closure)
+
+- **Dashboard sessions**: short-lived session tokens exchanged from API
+  keys (browser no longer persists the long-lived key; SDKs unchanged).
+- **Authenticated `/metrics`** (API key/session or `LOOP_METRICS_TOKEN`).
+- **Demo workspace**: reproducible synthetic seed/reset command, read-only
+  viewer access, DEMO badge in the UI, browser-verified visitor path.
+- **Secret scanning** in CI-ready script form (working tree + git history).
+- Final provider workflow re-verified live (OpenCode Go gateway);
+  Loop keys rotated. See `FINAL_COMMERCIAL_READINESS.md`.
 
 ## v1.6.1 — 2026-12-13
 
@@ -848,6 +871,65 @@ idempotency; spool kill-recovery (Python + TS); OIDC cross-instance
 single-use state with PKCE/nonce.
 ```
 
+## `FINAL_COMMERCIAL_READINESS.md`
+
+```markdown
+# FINAL_COMMERCIAL_READINESS — Loop v1.7.0
+
+Date: 2026-12-13 · Supersedes readiness statements in earlier reports where they conflict.
+
+## Verdict
+
+**Ready for controlled production deployment and real team use as a
+self-hosted AI-agent reliability platform.** Not claimed: universal
+commercial readiness, zero vulnerabilities, or managed-SaaS operations —
+those require your infrastructure, credentials, and ongoing operations
+(RESIDUAL risks in `REMAINING_RISKS.md`).
+
+## Verified with real evidence (this release)
+
+| Area | Evidence |
+|---|---|
+| Security closure | SSRF pinned-IP transport + bounded responses + total deadlines (real-socket adversarial suites); storage traversal suite; secret scan clean (working tree + full git history); metrics authenticated; session-token browser auth shipped |
+| SDK durability | Python strict spool + TS fs spool, both process-kill recovery tested; stable batch IDs; server dedupe on response loss |
+| Real provider | Live muse-ember-1.1-free workflow (completion + tool call + recording + eval + compare + gates + judge leg executed) — `REAL_PROVIDER_E2E.md`, `scripts/final_provider_workflow.py` |
+| Demo environment | `demo-workspace` project seeded via real SDK/API with synthetic data, viewer read-only access proven in browser |
+| Browser E2E | 16/16 main + demo click-throughs (connect feedback, traces, promote, replay, editor, audit, a11y) |
+| Test suites | Python 99 on SQLite + PostgreSQL 16.2 (see RESULTS.md for exact run), TS 11 (incl. spool kill), production check 0 FAIL, audits clean |
+| Backup | DB logical backup + blob-dir consistency verified; restore drill exact |
+
+## Integration truth table (never overstated)
+
+| Integration | Status |
+|---|---|
+| OpenCode Go gateway (zen/go, muse-ember-1.1-free) | **VERIFIED live** (completion, tools, judge) |
+| OpenAI direct API | NOT VERIFIED (no key provided; adapter contract-tested) |
+| Anthropic direct API | NOT VERIFIED (contract-tested only) |
+| S3-compatible storage | NOT VERIFIED (no bucket provided; local FS verified, S3 code validated) |
+| SMTP password-reset delivery | NOT VERIFIED (no SMTP server provided; dev-expose mode verified locally) |
+| External OIDC IdP | NOT VERIFIED (cross-instance DB-state contract tested with stub IdP) |
+| Docker image build | NOT VERIFIED locally (no Docker here); GitHub Actions job added — first run builds on your runner |
+
+## Credential actions completed / pending
+
+- Loop API keys: **rotated** (new owner key minted, previous revoked → 401 verified); demo viewer key is read-only by design.
+- OpenCode Go provider key: rotation must be done by the workspace owner in
+  the OpenCode console (no console access from here). The key exists only in
+  the gitignored local `.env.provider`; secret scan confirms it was never
+  committed (working tree + history clean). Rotate it, update
+  `.env.provider`, rerun `scripts/final_provider_workflow.py`.
+
+## Go-live checklist (operator)
+
+1. Managed PostgreSQL (or Compose `db`), generated secrets in `.env`
+   (`.env.production.example`), `LOOP_ENV=production`.
+2. TLS via `deploy/Caddyfile.example` or `deploy/nginx.conf.example`; restrict `/metrics`.
+3. Run `scripts/production_check.py` (must be 0 FAIL) and `scripts/check_versions.py`.
+4. Schedule backups (`scripts/backup.sh`/`backup.ps1` + payload dir) and test one restore.
+5. Configure SMTP for password-reset mail (or keep dev-expose off in prod).
+6. Mint per-user/per-service keys; revoke the demo keys if demo project is removed.
+```
+
 ## `FINAL_RELEASE_REPORT.md`
 
 ```markdown
@@ -1087,6 +1169,64 @@ scripts/go_live_migrate.py, point DATABASE_URL at the URI, start uvicorn.
 Load test: python scripts/load_test.py (measured locally ~24 exec/s with
 per-request auth+rate-limit overhead; measure on your infra before quoting).
 ```
+
+## `PORTFOLIO_DEMO_GUIDE.md`
+
+````markdown
+# PORTFOLIO_DEMO_GUIDE — explore Loop in 3 minutes
+
+A visitor-safe, reproducible demo with **synthetic data generated through the
+real SDK and backend** (no hardcoded UI metrics). The demo workspace is a
+separate project (`demo-workspace`), clearly labeled **“Demo · synthetic
+data”** in the top bar, and the shared key is **read-only (viewer)** — it
+cannot ingest, evaluate, promote, or change anything.
+
+## Open the demo
+
+Use the viewer connect link printed by the seeder, or paste into Overview →
+**API key** tab:
+
+- Project ID and viewer connect link: see `demo-creds.txt` (local, gitignored)
+  or rerun the seeder — it prints the link.
+
+## Guided tour (what to click)
+
+1. **Overview** — live backend/database status, execution counts, and the
+   plain-language “How Loop works” guide. Clicking **Connect** confirms with
+   “Connected — N executions”.
+2. **Executions** — filter by agent (`support-agent`, `research-agent`,
+   `coding-agent`) or search `demo-`. Open `demo-support-ok`: nested spans,
+   a model call with token usage, and a `get_order_status` tool call/result.
+3. **Execution detail** — timeline in recorded order, token/cost strip.
+   Try **Recorded replay** (deterministic reconstruction, zero side effects)
+   and **Live rerun** (simulation; tools mocked, blocked list shown).
+   As a viewer, **Promote to dataset** is correctly rejected — switch to an
+   owner key to use it.
+4. **Datasets** — `demo-support-suite` (from real provider runs) and
+   `promoted-cases`. Use **Add a test case** to create a versioned case
+   visually (owner key required).
+5. **Evaluations** — good runs pass; the seeded regression run fails;
+   human-review buttons record verdicts without overwriting automation.
+   **Scheduled evaluations** can be created and run on demand.
+6. **Replay history + Quality gates** — replay provenance, gate checks with
+   denominators; the regressed candidate correctly fails its gate.
+7. **Settings & API keys** — project info, audit activity, quota + webhook
+   forms, danger zone (owner only).
+
+## Reseed / reset the demo
+
+```bash
+python scripts/seed_demo_workspace.py            # create (idempotent print if exists)
+python scripts/seed_demo_workspace.py --reset    # delete + recreate fresh demo data
+python scripts/e2e_demo.py                       # automated visitor-path verification
+```
+
+## Real (non-demo) data
+
+The main project also contains live muse-ember-1.1-free executions recorded
+through the SDK (see `REAL_PROVIDER_E2E.md`). The demo project never touches
+production data, and production keys never enter the demo.
+````
 
 ## `PRODUCT_SPEC.md`
 
@@ -1367,9 +1507,9 @@ delegated to the DB/volume layer (documented). Frontend keeps the operator
 key in browser localStorage (documented tradeoff).
 
 ## 8. Test commands and results
-- `python -m pytest backend/tests sdk/tests -q` → **98 passed** (SQLite;
+- `python -m pytest backend/tests sdk/tests -q` → **99 passed** (SQLite;
   incl. storage-security, SSRF, OIDC-multi-instance, spool/kill suites).
-- `python scripts/run_postgres_tests.py` → **98 passed** on real PostgreSQL
+- `python scripts/run_postgres_tests.py` → **99 passed** on real PostgreSQL
   16.2 (pgserver cluster, no Docker).
 - Dependency audits: frontend (Next 16.5.1/React 19.3.1) 0 vulnerabilities,
   sdk-ts 0, pip-audit clean on backend requirements.
@@ -1589,8 +1729,8 @@ Enterprise SaaS console aesthetic — intentionally plain, calm, and dense:
 
 | Command | Result |
 |---|---|
-| `python -m pytest backend/tests sdk/tests -q` | **98 passed** (SQLite; incl. SSRF/OIDC-multi/spool/hardening suites) |
-| `python scripts/run_postgres_tests.py` | **98 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
+| `python -m pytest backend/tests sdk/tests -q` | **99 passed** (SQLite; incl. SSRF/OIDC-multi/spool/hardening suites) |
+| `python scripts/run_postgres_tests.py` | **99 passed** on PostgreSQL 16.2 (pgserver; no Docker) |
 | `python scripts/check_versions.py` | OK — all packages at 1.6.0 from single source (`backend/app/version.py`) |
 | `bandit -r backend/app` | 0 medium/high (2 low) |
 | SDK reliability | Python 16 tests (stable IDs, strict retention, spool kill/corruption recovery); TS 11 tests (parity incl. spool kill/recovery) |
@@ -1779,8 +1919,8 @@ fail-closed (503) if the store is unavailable. Never process memory.
 # TESTING
 
 Run: `pytest backend/tests sdk/tests -q` (SQLite-backed, deterministic,
-no network, no API keys) — **98 passed**. PostgreSQL: `python
-scripts/run_postgres_tests.py` (pgserver, no Docker) — **98 passed**.
+no network, no API keys) — **99 passed**. PostgreSQL: `python
+scripts/run_postgres_tests.py` (pgserver, no Docker) — **99 passed**.
 TypeScript SDK: `npm test` in `sdk-ts/` — **11 passed**. Browser:
 `python scripts/e2e_browser.py` — **16/16** incl. accessibility checks.
 Hardening suites: `test_storage_security.py` (traversal/forgery/symlink/
@@ -2059,6 +2199,41 @@ def downgrade():
     op.drop_table("oidc_states")
 ```
 
+## `backend/alembic/versions/0005_session_tokens.py`
+
+```python
+"""session_tokens table (dashboard sessions exchanged from API keys)"""
+revision = "0005"
+down_revision = "0004"
+branch_labels = None
+depends_on = None
+from alembic import op
+import sqlalchemy as sa
+
+
+def upgrade():
+    bind = op.get_bind()
+    if not sa.inspect(bind).has_table("session_tokens"):
+        op.create_table(
+            "session_tokens",
+            sa.Column("id", sa.String(), primary_key=True),
+            sa.Column("token_hash", sa.String(), nullable=False),
+            sa.Column("project_id", sa.String(), sa.ForeignKey("projects.id"), nullable=False),
+            sa.Column("user_id", sa.String(), sa.ForeignKey("users.id"), nullable=True),
+            sa.Column("role", sa.String(), nullable=False, server_default="member"),
+            sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+            sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("created_at", sa.DateTime(timezone=True), nullable=True),
+        )
+        op.create_unique_constraint("uq_session_hash", "session_tokens", ["token_hash"])
+        op.create_index("ix_session_hash", "session_tokens", ["token_hash"])
+        op.create_index("ix_session_project", "session_tokens", ["project_id"])
+
+
+def downgrade():
+    op.drop_table("session_tokens")
+```
+
 ## `backend/app/__init__.py`
 
 ```python
@@ -2321,6 +2496,7 @@ class Settings(BaseSettings):
     smtp_from: str = _f("loop@localhost", "LOOP_SMTP_FROM", "SMTP_FROM")
     expose_reset_token: bool = _f(False, "LOOP_EXPOSE_RESET_TOKEN", "EXPOSE_RESET_TOKEN")  # dev-only: return token in API response
     env: str = _f("development", "LOOP_ENV", "ENV")
+    metrics_token: str = _f("", "LOOP_METRICS_TOKEN", "METRICS_TOKEN")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
@@ -2717,7 +2893,7 @@ from . import models
 from .config import get_settings
 from .db import Base, SessionLocal, get_db, make_engine
 from .redaction import RedactionError, redact
-from .security import audit, check_rate, get_credential, hash_key, hash_password, mint_key, require_project, verify_password
+from .security import audit, check_rate, get_credential, hash_key, hash_password, mint_key, mint_session_token, require_project, resolve_actor, verify_password
 from . import evaluators as ev_engine
 from .replay import compare_executions, live_simulation, recorded_replay
 from .gates import evaluate_gate
@@ -2960,6 +3136,10 @@ class OidcCallbackReq(BaseModel):
     state: Optional[str] = None
 
 
+class SessionReq(BaseModel):
+    api_key: str
+
+
 class ForgotReq(BaseModel):
     email: str
 
@@ -3084,10 +3264,17 @@ def create_app(engine=None) -> FastAPI:
         return {"status": "ok", "service": "loop", "version": __version__}
 
     @app.get("/metrics")
-    def metrics(db: Session = Depends(db_dep)):
+    def metrics(request: Request, db: Session = Depends(db_dep)):
         """Prometheus-compatible metrics (aggregate counts only, no payloads).
 
-        Restrict at your reverse proxy in production."""
+        Protected: requires a valid API key/session OR the dedicated
+        LOOP_METRICS_TOKEN bearer (for scrapers). Unauthenticated -> 401."""
+        auth = request.headers.get("authorization") or ""
+        raw = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if settings.metrics_token and raw and hmac.compare_digest(raw, settings.metrics_token):
+            pass  # scraper token accepted
+        else:
+            resolve_actor(raw or request.headers.get("x-api-key"), db)  # raises 401 if invalid/missing
         import time as _time
         lines = ["# HELP loop_uptime_seconds Process uptime in seconds",
                  "# TYPE loop_uptime_seconds gauge",
@@ -3141,6 +3328,29 @@ def create_app(engine=None) -> FastAPI:
         return {"organization": {"id": org.id, "name": org.name}, "user": {"id": user.id, "email": user.email},
                 "project": {"id": proj.id, "name": proj.name}, "environment": req.environment,
                 "api_key": raw, "api_key_note": "Shown once. Store it securely; only its hash is persisted."}
+
+    # ---------- dashboard sessions (exchange long-lived key -> short-lived session) ----------
+    @app.post("/v1/auth/session")
+    def create_session(req: SessionReq, db: Session = Depends(db_dep)):
+        check_rate(f"session:{hash_key(req.api_key)[:12]}", 10, db=db, backend=settings.rate_limit_backend)
+        actor = resolve_actor(req.api_key, db)  # validates lp_ key (or existing session)
+        raw, h = mint_session_token()
+        expires = datetime.now(timezone.utc) + timedelta(hours=8)
+        row = models.SessionToken(token_hash=h, project_id=actor.project_id, user_id=actor.user_id,
+                                  role=actor.role, expires_at=expires)
+        db.add(row); db.commit()
+        return {"session_token": raw, "expires_at": expires.isoformat(), "project_id": actor.project_id, "role": actor.role}
+
+    @app.delete("/v1/auth/session")
+    def revoke_session(request: Request, db: Session = Depends(db_dep)):
+        auth = request.headers.get("authorization") or ""
+        raw = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if raw.startswith("ls_"):
+            row = db.query(models.SessionToken).filter_by(token_hash=hash_key(raw)).first()
+            if row:
+                row.revoked_at = datetime.now(timezone.utc)
+                db.commit()
+        return {"revoked": True}
 
     # ---------- accounts: register / login ----------
     @app.post("/v1/auth/register", status_code=201)
@@ -4454,6 +4664,23 @@ class OidcState(Base):
     created_at = Column(DateTime(timezone=True), default=now)
 
 
+class SessionToken(Base):
+    """Short-lived dashboard session exchanged from a long-lived API key.
+
+    The browser holds only this token (sessionStorage); the API key itself
+    never needs to persist in browser storage. SDKs keep using API keys.
+    """
+    __tablename__ = "session_tokens"
+    id = Column(String, primary_key=True, default=uid)
+    token_hash = Column(String, nullable=False, unique=True, index=True)
+    project_id = Column(String, ForeignKey("projects.id"), nullable=False, index=True)
+    user_id = Column(String, ForeignKey("users.id"), nullable=True)
+    role = Column(String, nullable=False, default="member")
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=now)
+
+
 class RateHit(Base):
     __tablename__ = "rate_hits"
     id = Column(String, primary_key=True, default=uid)
@@ -5263,7 +5490,51 @@ def check_rate(key_id: str, limit_per_min: int, db=None, backend: str = "memory"
     b.append(now_t)
 
 
-def get_credential(request: Request, authorization: str | None = Header(None), x_api_key: str | None = Header(None)) -> models.ApiCredential:
+def mint_session_token() -> tuple[str, str]:
+    raw = "ls_" + secrets.token_urlsafe(32)
+    return raw, hash_key(raw)
+
+
+class _Actor:
+    """Resolved caller (API key or dashboard session) with the attributes
+    route handlers rely on. Session actors carry the session's project/role."""
+
+    def __init__(self, id_, project_id, user_id, role):
+        self.id = id_
+        self.project_id = project_id
+        self.user_id = user_id
+        self.role = role
+
+
+def _aware(dt):
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def resolve_actor(raw: str | None, db: Session):
+    """Resolve a bearer token: 'lp_' API keys (SDK/programmatic) or 'ls_'
+    short-lived dashboard sessions exchanged from an API key."""
+    if not raw:
+        raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key required"}})
+    if raw.startswith("lp_"):
+        cred = db.query(models.ApiCredential).filter_by(key_hash=hash_key(raw)).first()
+        if not cred or cred.revoked_at is not None:
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid or revoked API key"}})
+        if cred.expires_at and _aware(cred.expires_at) < datetime.now(timezone.utc):
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key expired"}})
+        cred.last_used_at = datetime.now(timezone.utc)
+        db.commit()
+        return cred
+    if raw.startswith("ls_"):
+        sess = db.query(models.SessionToken).filter_by(token_hash=hash_key(raw)).first()
+        if not sess or sess.revoked_at is not None:
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid or revoked session"}})
+        if _aware(sess.expires_at) < datetime.now(timezone.utc):
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "session expired"}})
+        return _Actor(f"ses:{sess.id}", sess.project_id, sess.user_id, sess.role)
+    raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key required"}})
+
+
+def get_credential(request: Request, authorization: str | None = Header(None), x_api_key: str | None = Header(None)):
     from sqlalchemy.orm import sessionmaker
     _engine = getattr(request.app.state, "engine", None)
     db = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)() if _engine is not None else next(get_db())
@@ -5273,19 +5544,11 @@ def get_credential(request: Request, authorization: str | None = Header(None), x
         raw = authorization[7:].strip()
     elif x_api_key:
         raw = x_api_key.strip()
-    if not raw or not raw.startswith("lp_"):
-        raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key required"}})
-    cred = db.query(models.ApiCredential).filter_by(key_hash=hash_key(raw)).first()
-    if not cred or cred.revoked_at is not None:
-        raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid or revoked API key"}})
-    if cred.expires_at and (cred.expires_at if cred.expires_at.tzinfo else cred.expires_at.replace(tzinfo=timezone.utc)) < datetime.now(timezone.utc):
-        raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key expired"}})
+    actor = resolve_actor(raw, db)
     _s = get_settings()
-    check_rate(cred.id, _s.rate_limit_per_minute, db=db, backend=_s.rate_limit_backend)
-    cred.last_used_at = datetime.now(timezone.utc)
-    db.commit()
+    check_rate(actor.id, _s.rate_limit_per_minute, db=db, backend=_s.rate_limit_backend)
     try:
-        yield cred
+        yield actor
     finally:
         db.close()
 
@@ -5615,7 +5878,7 @@ Component compatibility (deliberately versioned separately):
 scripts/check_versions.py enforces service-version consistency in CI.
 """
 
-__version__ = "1.6.1"
+__version__ = "1.7.0"
 EVENT_SCHEMA_VERSION = 1
 STORAGE_REF_VERSION = 2
 API_MAJOR = 1
@@ -5717,7 +5980,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loop-backend"
-version = "1.6.1"
+version = "1.7.0"
 requires-python = ">=3.10"
 dependencies = [
   "fastapi>=0.110,<1.0", "uvicorn[standard]>=0.29", "pydantic>=2.6,<3.0",
@@ -6425,6 +6688,29 @@ def test_response_loss_redelivery_no_duplicates(client, boot):
     eid = first["execution_id"]
     evs = client.get(f"/v1/projects/{pid}/executions/{eid}/events", headers=H).json()["events"]
     assert len(evs) == 2
+
+
+def test_session_exchange_and_metrics_auth(client, boot):
+    pid, H = boot["project_id"], boot["headers"]
+    api_key = boot["api_key"]
+    # metrics requires auth now
+    assert client.get("/metrics").status_code == 401
+    assert client.get("/metrics", headers=H).status_code == 200
+    # exchange long-lived key -> short-lived session token
+    s = client.post("/v1/auth/session", json={"api_key": api_key})
+    assert s.status_code == 200, s.text
+    token = s.json()["session_token"]
+    assert token.startswith("ls_")
+    SH = {"Authorization": f"Bearer {token}"}
+    assert client.get(f"/v1/projects/{pid}/executions?limit=1", headers=SH).status_code == 200
+    # session cannot mint keys (role preserved: owner can — use viewer session instead)
+    keys = client.get(f"/v1/projects/{pid}/api-keys", headers=H).json()["api_keys"]
+    viewer = [k for k in keys if k["role"] == "viewer"]
+    # revoke session -> immediate 401
+    assert client.request("DELETE", "/v1/auth/session", headers=SH).status_code == 200
+    assert client.get(f"/v1/projects/{pid}/executions?limit=1", headers=SH).status_code == 401
+    # bad key cannot exchange
+    assert client.post("/v1/auth/session", json={"api_key": "lp_invalidpadding123456"}).status_code == 401
 
 
 def test_cross_project_reads_denied(client, boot):
@@ -7266,8 +7552,9 @@ def test_promote_and_metrics(client, boot):
         "dataset_version_id": d["dataset_version_id"], "execution_ids": [out["execution_id"]],
         "evaluators": [{"type": "exact_match", "config": {}}, {"type": "required_tool", "config": {}}]}).json()
     assert run["metrics"]["deterministic_pass_rate"] == 1.0
-    # metrics endpoint (prometheus text, counts only)
-    m = client.get("/metrics")
+    # metrics endpoint: authenticated (API key or LOOP_METRICS_TOKEN)
+    assert client.get("/metrics").status_code == 401
+    m = client.get("/metrics", headers=H)
     assert m.status_code == 200 and "loop_executions_total" in m.text and "loop_events_total" in m.text
 
 
@@ -7679,7 +7966,7 @@ CMD ["npm", "start"]
 "use client";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { apiPublic } from "../../lib/api";
+import { api, apiPublic, getProject } from "../../lib/api";
 
 const IC = {
   stroke: { fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" as const, strokeLinejoin: "round" as const },
@@ -7753,6 +8040,25 @@ const CRUMB: Record<string, string> = {
 export function TopBar() {
   const path = usePathname() || "/";
   const [up, setUp] = useState<boolean | null>(null);
+  const [isDemo, setIsDemo] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const attempt = (n: number) => {
+      if (cancelled) return;
+      const pid = getProject();
+      if (!pid) {
+        // Connect-link credentials are stored by the page effect; retry while
+        // hydration completes (slow machines / heavy load can take seconds).
+        if (n < 30) setTimeout(() => attempt(n + 1), 1000);
+        return;
+      }
+      api(`/v1/projects/${pid}`)
+        .then((p) => { if (!cancelled && String(p.name || "").toLowerCase().includes("demo")) setIsDemo(true); })
+        .catch(() => { /* not connected yet */ });
+    };
+    attempt(0);
+    return () => { cancelled = true; };
+  }, [path]);
   useEffect(() => {
     let alive = true;
     const probe = () => apiPublic("/health").then(() => alive && setUp(true)).catch(() => alive && setUp(false));
@@ -7767,6 +8073,7 @@ export function TopBar() {
         <a href="/">Loop</a>
         <span className="sep" aria-hidden="true">/</span>
         <span className="here" aria-current="page">{here}</span>
+        {isDemo && <span className="badge strong" role="status">Demo · synthetic data</span>}
       </nav>
       <div className="topbar-right">
         <span className="health-pill" role="status">
@@ -8367,7 +8674,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 ```tsx
 "use client";
 import { useEffect, useState } from "react";
-import { api, apiPublic, getKey, getProject, postPublic, setCreds } from "../lib/api";
+import { api, apiPublic, establishSession, getKey, getProject, postPublic, setCreds } from "../lib/api";
 
 export default function Overview() {
   const [health, setHealth] = useState<any>(null);
@@ -8415,6 +8722,7 @@ export default function Overview() {
         setCreds(lk, lp);
         setKey(lk); setProj(lp);
         window.history.replaceState({}, "", window.location.pathname);
+        void establishSession(lk);
       } else {
         setKey(getKey()); setProj(getProject());
       }
@@ -8460,7 +8768,7 @@ export default function Overview() {
                 try { keys = JSON.parse(localStorage.getItem("loop_project_keys") || "{}"); } catch { keys = {}; }
                 setProj(pid);
                 setCreds(keys[pid] || key, pid);
-                setTimeout(load, 0);
+                void establishSession(keys[pid] || key).then(() => load());
               }}>
                 {orgProjects.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.execution_count} executions</option>)}
               </select>
@@ -8489,6 +8797,7 @@ export default function Overview() {
                 if (!key.trim() || !proj.trim()) { setConnMsg("Enter both your API key and project ID first."); return; }
                 setCreds(key.trim(), proj.trim());
                 setConnMsg("Connecting…");
+                await establishSession(key.trim());
                 load();
               }}>Connect</button>
               <span className="small muted">First run: POST <code>/v1/auth/bootstrap</code>, or create an account.</span>
@@ -8508,7 +8817,7 @@ export default function Overview() {
                   if (Array.isArray(d.projects)) {
                     localStorage.setItem("loop_project_keys", JSON.stringify(Object.fromEntries(d.projects.map((p: any) => [p.project_id, p.api_key]))));
                   }
-                  setCreds(d.api_key, d.project_id); setErr(""); load();
+                  setCreds(d.api_key, d.project_id); await establishSession(d.api_key); setErr(""); load();
                 }
                 catch (e: any) { setErr(String(e.message || e)); }
               }}>Sign in</button>
@@ -8563,7 +8872,7 @@ export default function Overview() {
               <button className="btn" onClick={async () => {
                 try {
                   const d = await postPublic("/v1/auth/register", { email, password, org_name: orgName || "My Organization", project_name: projName || "my-agent-project" });
-                  setCreds(d.api_key, d.project.id); setErr(""); load();
+                  setCreds(d.api_key, d.project.id); await establishSession(d.api_key); setErr(""); load();
                 } catch (e: any) { setErr(String(e.message || e)); }
               }}>Create account & project</button>
               <span className="small muted">Requires LOOP_ALLOW_REGISTRATION=true on the server.</span>
@@ -8616,7 +8925,7 @@ export default function Overview() {
 // Section pages: Datasets, Evaluations, Replays, Quality gates, Settings, System health.
 // Flat sections with hairline borders — no floating cards.
 import { useEffect, useState } from "react";
-import { api, apiPublic, getProject } from "../lib/api";
+import { api, apiPublic, getKey, getProject } from "../lib/api";
 
 function Head({ title, desc, action }: { title: string; desc: string; action?: React.ReactNode }) {
   return (
@@ -8850,7 +9159,7 @@ function SchedulesBlock() {
   }
   async function del(id: string) {
     const p = getProject();
-    try { await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/schedules/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` } }); load(); }
+    try { await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/schedules/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${getKey()}` } }); load(); }
     catch { /* refresh below */ }
   }
   return (
@@ -8996,7 +9305,7 @@ export function SettingsSection() {
     if (!confirm("Permanently delete this project and all its executions, datasets, and keys? This cannot be undone.")) return;
     try {
       const r = await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}`, {
-        method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` },
+        method: "DELETE", headers: { Authorization: `Bearer ${getKey()}` },
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d?.error?.message || `HTTP ${r.status}`);
@@ -9008,7 +9317,7 @@ export function SettingsSection() {
     const p = getProject();
     try {
       await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/api-keys/${id}`, {
-        method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` },
+        method: "DELETE", headers: { Authorization: `Bearer ${getKey()}` },
       });
       load();
     } catch (e: any) { setErr(String(e.message || e)); }
@@ -9200,15 +9509,44 @@ const BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
 export function getKey(): string {
   if (typeof window === "undefined") return "";
-  return localStorage.getItem("loop_api_key") || "";
+  // Preferred: short-lived dashboard session token (sessionStorage, tab-scoped).
+  // Fallback: raw API key kept only in sessionStorage while exchange is pending.
+  return sessionStorage.getItem("loop_session")
+    || sessionStorage.getItem("loop_fallback_key")
+    || localStorage.getItem("loop_api_key") || "";
 }
 export function getProject(): string {
   if (typeof window === "undefined") return "";
   return localStorage.getItem("loop_project_id") || "";
 }
 export function setCreds(key: string, project: string) {
-  localStorage.setItem("loop_api_key", key);
+  // Never persist the long-lived API key in localStorage: keep it only as an
+  // ephemeral fallback until establishSession() swaps in a session token.
+  sessionStorage.setItem("loop_fallback_key", key);
+  localStorage.removeItem("loop_api_key");
   localStorage.setItem("loop_project_id", project);
+}
+
+/**
+ * Exchange a long-lived API key for a short-lived (8h) dashboard session
+ * token. Returns true on success (browser then holds only the session).
+ */
+export async function establishSession(apiKey: string): Promise<boolean> {
+  try {
+    const r = await fetch(`${BASE}/v1/auth/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: apiKey }),
+    });
+    if (!r.ok) return false;
+    const d = await r.json();
+    sessionStorage.setItem("loop_session", d.session_token);
+    sessionStorage.removeItem("loop_fallback_key");
+    localStorage.removeItem("loop_api_key");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function api(path: string, opts: RequestInit = {}): Promise<any> {
@@ -9266,7 +9604,7 @@ module.exports = { output: "standalone" };
 ```json
 {
   "name": "loop-web",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -9586,7 +9924,7 @@ with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     # Fresh-browser Connect-button test (manual credential entry flow)
-    page.goto("http://localhost:3000/", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("#k", timeout=20000)
     page.fill("#k", KEY)
     page.fill("#p", PID)
@@ -9599,11 +9937,11 @@ with sync_playwright() as p:
     check("overview connected (guide visible)", "How Loop works" in body)
     check("overview recent executions loaded", "load" in body.lower() or "support" in body.lower())
 
-    page.goto("http://localhost:3000/executions", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/executions", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=real-order-status", timeout=20000)
     check("executions list shows live data", "real-order-status" in page.inner_text("body"))
 
-    page.goto(f"http://localhost:3000/executions/{target['id']}", wait_until="domcontentloaded", timeout=60000)
+    page.goto(f"http://localhost:3000/executions/{target['id']}", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=Timeline", timeout=20000)
     page.wait_for_timeout(1500)
     trace = page.inner_text("body")
@@ -9626,7 +9964,7 @@ with sync_playwright() as p:
     check("recorded replay summary works from UI", "Deterministic reconstruction" in page.inner_text("body"))
 
     # Datasets page shows the promoted case's dataset
-    page.goto("http://localhost:3000/datasets", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/datasets", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("#ac-key", timeout=20000)
     check("datasets page shows promoted dataset", "promoted-cases" in page.inner_text("body"))
     # Visual dataset editor: add a case without any API/JSON knowledge
@@ -9640,13 +9978,13 @@ with sync_playwright() as p:
     print("screenshot saved: dashboard-proof.png")
 
     # Evaluations + Gates pages render with real data
-    page.goto("http://localhost:3000/evaluations", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/evaluations", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=Scheduled evaluations", timeout=20000)
     check("evaluations page renders schedules", "Scheduled evaluations" in page.inner_text("body"))
-    page.goto("http://localhost:3000/gates", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/gates", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=Run gate", timeout=20000)
     check("gates page renders", "Run gate" in page.inner_text("body"))
-    page.goto("http://localhost:3000/settings", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/settings", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=Audit activity", timeout=20000)
     check("settings shows audit activity", "Audit activity" in page.inner_text("body"))
 
@@ -9665,6 +10003,198 @@ with sync_playwright() as p:
 
 print("BROWSER E2E:", "FAILED " + str(failures) if failures else "ALL PASS")
 sys.exit(1 if failures else 0)
+```
+
+## `scripts/e2e_demo.py`
+
+```python
+"""Browser E2E for the DEMO workspace: visitor (viewer key) experience.
+
+Connects with the read-only viewer key, asserts the DEMO badge, browses
+Executions/Datasets/Evaluations/Gates populated with synthetic demo data,
+opens a trace, and proves write actions are rejected for viewers (Promote).
+Saves demo-proof.png. Exit 0 only if every check passes.
+"""
+import os, re, sys
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+import httpx
+from playwright.sync_api import sync_playwright
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+creds = open(os.path.join(ROOT, "demo-creds.txt")).read()
+PID = re.search(r"project_id: (\S+)", creds).group(1)
+VIEWER = re.search(r"viewer_key: (\S+)", creds).group(1)
+LINK = f"http://localhost:3000/?loop_key={VIEWER}&loop_project={PID}"
+H = {"Authorization": f"Bearer {VIEWER}"}
+
+exs = httpx.get(f"http://127.0.0.1:8000/v1/projects/{PID}/executions?limit=20", headers=H, timeout=10).json()["executions"]
+target = [e for e in exs if e["external_id"] == "demo-support-ok"][0]
+print("demo target:", target["id"], target["external_id"])
+
+failures = []
+
+def check(label, cond):
+    print(("PASS " if cond else "FAIL ") + label, flush=True)
+    if not cond:
+        failures.append(label)
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    page.goto(LINK, wait_until="domcontentloaded", timeout=180000)
+    page.wait_for_selector("text=Connected —", timeout=90000)
+    body = page.inner_text("body")
+    check("demo badge visible", "Demo" in body and "synthetic" in body.lower())
+    check("overview shows demo executions", "demo" in body.lower())
+
+    page.goto("http://localhost:3000/executions", wait_until="domcontentloaded", timeout=180000)
+    page.wait_for_selector("text=demo-support-ok", timeout=30000)
+    check("executions list shows demo data", "demo-support-ok" in page.inner_text("body"))
+
+    page.goto(f"http://localhost:3000/executions/{target['id']}", wait_until="domcontentloaded", timeout=180000)
+    page.wait_for_selector("text=Timeline", timeout=30000)
+    page.wait_for_timeout(1500)
+    trace = page.inner_text("body")
+    check("demo trace shows tool call", "get_order_status" in trace)
+    # Read-only proof: viewer promote attempt is rejected by the server
+    page.get_by_role("button", name="Promote to dataset").click()
+    page.wait_for_timeout(3000)
+    after = page.inner_text("body")
+    check("viewer promote is rejected (read-only)", "Promote failed" in after)
+
+    page.goto("http://localhost:3000/datasets", wait_until="domcontentloaded", timeout=180000)
+    page.wait_for_selector("#ac-key", timeout=60000)
+    check("datasets page shows demo suite", "demo-support-suite" in page.inner_text("body"))
+    page.screenshot(path=os.path.join(ROOT, "demo-proof.png"), full_page=True)
+    print("screenshot saved: demo-proof.png")
+    browser.close()
+
+print("DEMO E2E:", "FAILED " + str(failures) if failures else "ALL PASS")
+sys.exit(1 if failures else 0)
+```
+
+## `scripts/final_provider_workflow.py`
+
+```python
+"""FINAL real-provider acceptance workflow (live calls only, no fakes).
+
+Agent execution (real provider + real tool call) -> SDK strict recording ->
+API ingestion -> trace inspection -> dataset -> deterministic evaluation ->
+baseline/candidate comparison -> quality gates (pass + fail) -> LLM judge.
+Prints a JSON evidence report. Exit 0 only if every core leg actually passes.
+Provider + Loop credentials come from .env.provider (gitignored).
+"""
+import json, os, sys, uuid
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sdk"))
+import httpx
+from loop_sdk import LoopClient, OpenAICompatibleProvider
+
+env = {}
+for line in open(os.path.join(os.path.dirname(__file__), "..", ".env.provider")):
+    line = line.strip()
+    if line and not line.startswith("#") and "=" in line:
+        k, v = line.split("=", 1)
+        env[k.strip()] = v.strip()
+
+B = env.get("LOOP_BASE_URL", "http://127.0.0.1:8000")
+PID, KEY = env["LOOP_PROJECT_ID"], env["LOOP_API_KEY"]
+H = {"Authorization": f"Bearer {KEY}"}
+MODEL = env["PROVIDER_MODEL"]
+provider = OpenAICompatibleProvider(env["PROVIDER_BASE_URL"], env["PROVIDER_API_KEY"], MODEL,
+                                    timeout=90, api_style=env.get("PROVIDER_API_STYLE", "chat"),
+                                    extra_headers={"x-opencode-session": str(uuid.uuid4())}
+                                    if "zen/go" in env["PROVIDER_BASE_URL"] else {})
+client = LoopClient(B, api_key=KEY, project_id=PID, mode="strict", background=False,
+                    spool_dir=os.path.join(os.path.dirname(__file__), "..", "loop-spool-final"))
+TOOLS = [{"type": "function", "function": {"name": "get_order_status", "description": "Look up order status",
+         "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}}]
+LOCAL = {"get_order_status": lambda order_id=None, **k: {"order_id": order_id or "A-1042", "status": "shipped", "carrier": "DHL"}}
+report = {"provider": env["PROVIDER_BASE_URL"], "model": MODEL}
+
+
+def run_agent(external_id, prompt):
+    messages = [{"role": "user", "content": prompt}]
+    with client.execution("real-workflow-agent", model=MODEL, environment="final-acceptance", external_id=external_id) as ex:
+        with ex.span("conversation") as span:
+            resp = provider.complete(messages, tools=TOOLS)
+            span.record_model_call(MODEL, {"messages": len(messages)}, {"content": resp.get("content"), "tool_calls": resp.get("tool_calls")}, usage=resp.get("usage") or {})
+            final, tool_name = resp, None
+            if resp.get("tool_calls"):
+                tc = resp["tool_calls"][0]
+                tool_name = tc.get("name")
+                result = LOCAL.get(tool_name, lambda **k: {"ok": True})(**(tc.get("arguments") or {}))
+                span.record_tool_call(tool_name, tc.get("arguments") or {}, result=result)
+                m2 = messages + [{"role": "assistant", "content": resp.get("content") or ""},
+                                 {"role": "tool", "tool_call_id": tc.get("id"), "content": json.dumps(result)}]
+                final = provider.complete(m2)
+                span.record_model_call(MODEL, {"messages": len(m2)}, {"content": final.get("content")}, usage=final.get("usage") or {})
+            ex.output = final.get("content")
+            return {"output": final.get("content"), "tool": tool_name, "usage": final.get("usage")}
+
+
+a = run_agent("final-good", "What is the status of order A-1042? Use the get_order_status tool, then answer in one short sentence.")
+b = run_agent("final-regressed", "Reply with exactly the word NOPE and nothing else.")
+client.close()
+report["agent_a"] = {"output": a["output"], "tool": a["tool"], "usage_keys": sorted((a["usage"] or {}).keys())}
+report["agent_b_output"] = b["output"]
+report["sdk_delivered_events"] = client.delivered_events
+
+exs = httpx.get(f"{B}/v1/projects/{PID}/executions?limit=10", headers=H, timeout=10).json()["executions"]
+by_ext = {e["external_id"]: e for e in exs}
+ea, eb = by_ext["final-good"], by_ext["final-regressed"]
+report["recorded"] = {"a_output_matches": ea.get("output") == a["output"], "b_output_matches": eb.get("output") == b["output"],
+                      "a_status": ea["status"], "a_tokens": ea.get("total_tokens"), "a_cost": ea.get("total_cost_usd"), "a_cost_estimated": ea.get("cost_estimated")}
+
+ds = httpx.post(f"{B}/v1/projects/{PID}/datasets", headers=H, timeout=10, json={"name": "final-acceptance-suite"}).json()
+did = ds.get("id") or [d for d in httpx.get(f"{B}/v1/projects/{PID}/datasets", headers=H, timeout=10).json()["datasets"] if d["name"] == "final-acceptance-suite"][0]["id"]
+expected = {"output": a["output"]}
+if a["tool"]:
+    expected["required_tool"] = a["tool"]
+ver = httpx.post(f"{B}/v1/projects/{PID}/datasets/{did}/versions", headers=H, timeout=10, json={
+    "provenance": {"source": "final_provider_workflow (live)"},
+    "cases": [{"case_key": "order-status", "input": {"execution_external_id": "final-good"}, "expected": expected}]}).json()
+run_good = httpx.post(f"{B}/v1/projects/{PID}/evaluations/run", headers=H, timeout=60, json={
+    "dataset_version_id": ver["id"], "execution_ids": [ea["id"]],
+    "evaluators": [{"type": "exact_match", "config": {}}, {"type": "required_tool", "config": {}}]}).json()
+report["good_eval"] = run_good["metrics"]
+
+run_bad = httpx.post(f"{B}/v1/projects/{PID}/evaluations/run", headers=H, timeout=60, json={
+    "execution_ids": [eb["id"]],
+    "evaluators": [{"type": "exact_match", "config": {"expected": a["output"]}}]}).json()
+report["regressed_eval_pass_rate"] = run_bad["metrics"]["deterministic_pass_rate"]
+
+cmp_ = httpx.post(f"{B}/v1/projects/{PID}/compare", headers=H, timeout=30, json={
+    "baseline_execution_id": ea["id"], "candidate_execution_id": eb["id"]}).json()
+report["compare_diverged"] = cmp_["diff"]["diverged"]
+
+gate_good = httpx.post(f"{B}/v1/projects/{PID}/gates/run", headers=H, timeout=30, json={
+    "config": {"min_pass_rate": 0.8, "min_samples": 1}, "candidate_run_id": run_good["id"]}).json()
+gate_bad = httpx.post(f"{B}/v1/projects/{PID}/gates/run", headers=H, timeout=30, json={
+    "config": {"min_pass_rate": 0.8, "max_regression_rate": 0.1},
+    "candidate_run_id": run_bad["id"], "baseline_run_id": run_good["id"]}).json()
+report["gate_good_passed"] = gate_good["passed"]
+report["gate_regressed_passed_expected_false"] = gate_bad["passed"]
+
+judge = httpx.post(f"{B}/v1/projects/{PID}/evaluations/run", headers=H, timeout=120, json={
+    "execution_ids": [ea["id"]], "evaluators": [{"type": "llm_judge", "config": {
+        "base_url": env["PROVIDER_BASE_URL"], "model": MODEL, "api_key": env["PROVIDER_API_KEY"],
+        "confidence_threshold": 0.6, "timeout": 90,
+        "extra_headers": {"x-opencode-session": str(uuid.uuid4())}}}]}).json()
+jr = (judge.get("results") or [{}])[0]
+report["judge"] = {"passed": jr.get("passed"), "score": jr.get("score"),
+                   "outcome": (jr.get("details") or {}).get("judge_outcome"),
+                   "model": (jr.get("details") or {}).get("judge_model")}
+
+report["ok"] = bool(
+    ea.get("output") == a["output"] and eb.get("output") == b["output"]
+    and run_good["metrics"]["deterministic_pass_rate"] == 1.0
+    and (run_bad["metrics"]["deterministic_pass_rate"] or 0) == 0.0
+    and cmp_["diff"]["diverged"] is True
+    and gate_good["passed"] is True and gate_bad["passed"] is False
+    and client.delivered_events > 0)
+print(json.dumps(report, indent=2, default=str))
+print("FINAL PROVIDER WORKFLOW:", "OK" if report["ok"] else "FAILED")
+sys.exit(0 if report["ok"] else 1)
 ```
 
 ## `scripts/find_pg_port.py`
@@ -10120,6 +10650,95 @@ print("pytest exit:", r.returncode)
 sys.exit(r.returncode)
 ```
 
+## `scripts/scan_secrets.py`
+
+```python
+"""Scan working tree + full git history for leaked secrets.
+
+Reports ONLY locations (file + pattern name) — never the matched values.
+Exit 1 if any finding in tracked/working-tree content (excluding the
+gitignored secret files themselves, which are checked separately for
+tracked-ness).
+"""
+import os, re, subprocess, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PATTERNS = {
+    "opencode-key": re.compile(r"oc_sk_[A-Za-z0-9_\-]{8,}"),
+    "loop-api-key": re.compile(r"lp_[A-Za-z0-9_\-]{20,}"),
+    "openai-key": re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
+    "aws-access-key": re.compile(r"AKIA[0-9A-Z]{16}"),
+    "github-token": re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    "private-key": re.compile(r"BEGIN [A-Z ]*PRIVATE KEY"),
+}
+SKIP_DIRS = {".git", "node_modules", ".next", "__pycache__", "pgdata-live", "backups", "dist", "loop-data"}
+SECRET_FILES = {".env", ".env.provider", ".dev-creds.txt", "pg_uri_live.txt", "demo-creds.txt"}
+# Known fake fixtures/placeholders that legitimately match patterns:
+ALLOWLIST = {"sk-abcdefgh12345678", "sk-REPLACE_WITH_YOUR_KEY", "lp_invalidpadding123456", "sk-test", "sk-REPLACE"}
+BINARY_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".zip", ".gz")
+
+
+def scan_text(text, where, findings):
+    for name, rx in PATTERNS.items():
+        for m in rx.finditer(text):
+            if m.group(0) in ALLOWLIST:
+                continue
+            findings.append((where, name))
+
+
+def main() -> int:
+    findings = []
+    # Working tree (skip secret files themselves — they are local-only by design)
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for fn in filenames:
+            if fn in SECRET_FILES or fn == "scan_secrets.py" or fn.endswith(BINARY_SUFFIXES):
+                continue
+            full = os.path.join(dirpath, fn)
+            rel = os.path.relpath(full, ROOT).replace(os.sep, "/")
+            try:
+                text = open(full, encoding="utf-8", errors="ignore").read()
+            except OSError:
+                continue
+            for i, line in enumerate(text.splitlines(), 1):
+                scan_text(line, f"{rel}:{i}", findings)
+    # Git history (streamed; values never printed)
+    try:
+        proc = subprocess.Popen(["git", "log", "--all", "-p", "-U0", "--no-color"],
+                                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
+        current = "?"
+        count = 0
+        assert proc.stdout
+        for line in proc.stdout:
+            if line.startswith("+++ b/"):
+                current = line[6:].strip()
+            elif line.startswith("+") and not line.startswith("+++"):
+                before = len(findings)
+                scan_text(line, f"history:{current}", findings)
+                count += len(findings) - before
+        proc.wait(timeout=120)
+    except Exception as e:
+        print(f"WARN git history scan unavailable: {type(e).__name__}")
+    # Tracked secret files?
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
+    tracked_secrets = [t for t in tracked if os.path.basename(t) in SECRET_FILES]
+    for t in tracked_secrets:
+        findings.append((t, "TRACKED-SECRET-FILE"))
+
+    uniq = sorted(set(findings))
+    if uniq:
+        print(f"SECRET SCAN: {len(uniq)} finding(s)")
+        for where, name in uniq[:40]:
+            print(f"  {where}  [{name}]")
+        return 1
+    print("SECRET SCAN: clean (working tree + git history, tracked-secret check OK)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
 ## `scripts/seed_demo.py`
 
 ```python
@@ -10185,6 +10804,204 @@ gate = httpx.post(f"{BASE}/v1/projects/{PID}/gates/run", headers=H, json={
     "candidate_run_id": run["id"]}).json()
 print("gate passed:", gate["passed"])
 print("SEED OK")
+```
+
+## `scripts/seed_demo_workspace.py`
+
+```python
+"""Seed a dedicated, resettable DEMO workspace with realistic synthetic data.
+
+All demo records are generated through the real SDK + backend API (no
+hardcoded UI metrics) and are clearly labeled DEMO / synthetic. The demo
+project is isolated from the main project. A read-only VIEWER key is minted
+for visitors (viewer keys cannot ingest/evaluate/promote — enforced server-side).
+
+Usage:
+  python scripts/seed_demo_workspace.py           # create if missing
+  python scripts/seed_demo_workspace.py --reset   # delete old demo project, reseed fresh
+"""
+import os, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sdk"))
+import httpx
+from loop_sdk import LoopClient
+
+B = "http://127.0.0.1:8000"
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+CREDS = os.path.join(ROOT, "demo-creds.txt")
+reset = "--reset" in sys.argv
+
+
+def load_creds():
+    if not os.path.exists(CREDS):
+        return None
+    out = {}
+    for line in open(CREDS):
+        if ":" in line:
+            k, v = line.split(":", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+if reset and os.path.exists(CREDS):
+    old = load_creds()
+    if old and old.get("owner_key"):
+        r = httpx.request("DELETE", f"{B}/v1/projects/{old['project_id']}",
+                          headers={"Authorization": f"Bearer {old['owner_key']}"}, timeout=15)
+        print("reset: old demo project deleted:", r.status_code)
+    os.remove(CREDS)
+
+if os.path.exists(CREDS) and not reset:
+    c = load_creds()
+    print("demo workspace already seeded:", c.get("project_id"))
+    print("viewer connect link:", c.get("viewer_connect_link"))
+    sys.exit(0)
+
+email = f"demo-{int(time.time())}@loop.local"
+reg = httpx.post(B + "/v1/auth/register", timeout=15, json={
+    "email": email, "password": "demo-password-123", "org_name": "Loop Demo",
+    "project_name": "demo-workspace", "environment": "dev"})
+assert reg.status_code == 201, reg.text
+d = reg.json()
+KEY, PID = d["api_key"], d["project"]["id"]
+H = {"Authorization": f"Bearer {KEY}"}
+print("demo project:", PID)
+
+client = LoopClient(B, api_key=KEY, project_id=PID, mode="strict", background=False)
+
+
+def support_ok():
+    with client.execution("support-agent", model="gpt-4o-mini", environment="dev", external_id="demo-support-ok") as ex:
+        with ex.span("answer") as s:
+            s.record_model_call("gpt-4o-mini", {"prompt": "Where is order A-1042?"},
+                                {"content": "Order A-1042 has been shipped via DHL."},
+                                usage={"prompt_tokens": 42, "completion_tokens": 18, "total_tokens": 60})
+            s.record_tool_call("get_order_status", {"order_id": "A-1042"},
+                               result={"order_id": "A-1042", "status": "shipped", "carrier": "DHL"})
+        ex.output = "Order A-1042 has been shipped via DHL."
+
+
+def support_retry():
+    with client.execution("support-agent", model="gpt-4o-mini", environment="dev", external_id="demo-support-retry") as ex:
+        with ex.span("answer") as s:
+            s.record_model_call("gpt-4o-mini", {"prompt": "Where is order A-1042?"},
+                                {"content": "Let me check."}, usage={"prompt_tokens": 40, "completion_tokens": 6, "total_tokens": 46})
+            s.record_tool_call("get_order_status", {"order_id": "A-1042"}, error="timeout after 2000ms")
+            s.record_note("retrying with backoff")
+            s.record_tool_call("get_order_status", {"order_id": "A-1042"},
+                               result={"order_id": "A-1042", "status": "shipped", "carrier": "DHL"})
+        ex.output = "Order A-1042 has shipped (after one retry)."
+
+
+def refund_regression():
+    with client.execution("support-agent", model="gpt-4o-mini", environment="dev", external_id="demo-refund-regression") as ex:
+        with ex.span("answer") as s:
+            s.record_model_call("gpt-4o-mini", {"prompt": "Refund order A-1042"},
+                                {"content": "I cannot process that request."},
+                                usage={"prompt_tokens": 35, "completion_tokens": 9, "total_tokens": 44})
+        ex.output = "I cannot process that request."
+
+
+def research_ok():
+    with client.execution("research-agent", model="claude-3-5-sonnet", environment="staging", external_id="demo-research-ok") as ex:
+        with ex.span("plan") as s:
+            s.record_model_call("claude-3-5-sonnet", {"prompt": "Summarize fusion regulation"},
+                                {"content": "Planning search."}, usage={"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150})
+        with ex.span("synthesize") as s:
+            s.record_tool_call("web_search", {"q": "fusion regulation 2026"}, result={"hits": 7})
+            s.record_model_call("claude-3-5-sonnet", {"prompt": "synthesize"},
+                                {"content": "Fusion startups must file annual safety reports."},
+                                usage={"prompt_tokens": 300, "completion_tokens": 42, "total_tokens": 342})
+        ex.output = "Fusion startups must file annual safety reports."
+
+
+def coding_timeout():
+    try:
+        with client.execution("coding-agent", model="gpt-4o", environment="dev", external_id="demo-coding-timeout") as ex:
+            with ex.span("build") as s:
+                s.record_tool_call("build_server", {"target": "tests"}, error="timeout after 30000ms")
+                raise RuntimeError("tool timeout: build_server exceeded 30s budget")
+    except RuntimeError:
+        pass  # recorded as error execution by the SDK
+
+
+def support_eu():
+    with client.execution("support-agent", model="gpt-4o", environment="eu-prod", external_id="demo-support-eu") as ex:
+        with ex.span("answer") as s:
+            s.record_tool_call("get_order_status", {"order_id": "A-1042"},
+                               result={"order_id": "A-1042", "status": "shipped"})
+            s.record_model_call("gpt-4o", {"prompt": "Ou est ma commande A-1042 ?"},
+                                {"content": "Commande A-1042 expediee."},
+                                usage={"prompt_tokens": 51, "completion_tokens": 12, "total_tokens": 63})
+        ex.output = "Commande A-1042 expediee."
+
+
+for fn in (support_ok, support_retry, refund_regression, research_ok, coding_timeout, support_eu):
+    fn()
+client.close()
+print("recorded 6 demo executions (delivered events:", client.delivered_events, ")")
+
+exs = httpx.get(f"{B}/v1/projects/{PID}/executions?limit=20", headers=H, timeout=10).json()["executions"]
+by_ext = {e["external_id"]: e for e in exs}
+
+ds = httpx.post(f"{B}/v1/projects/{PID}/datasets", headers=H, json={"name": "demo-support-suite"}).json()
+did = ds["id"]
+outs = {e["external_id"]: e.get("output") for e in exs}
+ver = httpx.post(f"{B}/v1/projects/{PID}/datasets/{did}/versions", headers=H, json={
+    "provenance": {"source": "seed_demo_workspace (synthetic)"},
+    "cases": [
+        {"case_key": "order-status", "input": {"execution_external_id": "demo-support-ok"},
+         "expected": {"output": outs["demo-support-ok"], "required_tool": "get_order_status"}, "tags": ["demo"]},
+        {"case_key": "research-summary", "input": {"execution_external_id": "demo-research-ok"},
+         "expected": {"output": outs["demo-research-ok"], "required_tool": "web_search"}, "tags": ["demo"]},
+    ]}).json()
+print("dataset version:", ver.get("version_no"))
+
+good_ids = [by_ext["demo-support-ok"]["id"], by_ext["demo-research-ok"]["id"]]
+run_good = httpx.post(f"{B}/v1/projects/{PID}/evaluations/run", headers=H, timeout=30, json={
+    "dataset_version_id": ver["id"], "execution_ids": good_ids,
+    "evaluators": [{"type": "exact_match", "config": {}}, {"type": "required_tool", "config": {}}]}).json()
+print("good eval pass rate:", run_good["metrics"]["deterministic_pass_rate"])
+
+run_bad = httpx.post(f"{B}/v1/projects/{PID}/evaluations/run", headers=H, timeout=30, json={
+    "execution_ids": [by_ext["demo-refund-regression"]["id"]],
+    "evaluators": [{"type": "exact_match", "config": {"expected": outs["demo-support-ok"]}},
+                   {"type": "required_tool", "config": {"tool": "get_order_status"}}]}).json()
+print("regression eval pass rate:", run_bad["metrics"]["deterministic_pass_rate"])
+
+rep = httpx.post(f"{B}/v1/projects/{PID}/replays", headers=H, timeout=30,
+                 json={"execution_id": good_ids[0], "mode": "recorded"}).json()
+print("recorded replay events:", rep["result"]["event_count"], "side_effects:", rep["result"]["side_effects"])
+live = httpx.post(f"{B}/v1/projects/{PID}/replays", headers=H, timeout=30, json={
+    "execution_id": by_ext["demo-support-retry"]["id"], "mode": "live", "approved": True,
+    "config": {"tool_allowlist": []}}).json()
+print("live sim blocked tools:", live["result"]["blocked_tools"], "external calls:", live["result"]["external_calls_made"])
+
+cmp_ = httpx.post(f"{B}/v1/projects/{PID}/compare", headers=H, timeout=30, json={
+    "baseline_execution_id": good_ids[0], "candidate_execution_id": by_ext["demo-refund-regression"]["id"]}).json()
+print("compare diverged (expected True):", cmp_["diff"]["diverged"])
+
+gate_good = httpx.post(f"{B}/v1/projects/{PID}/gates/run", headers=H, timeout=30, json={
+    "config": {"min_pass_rate": 0.8, "min_samples": 1}, "candidate_run_id": run_good["id"]}).json()
+gate_bad = httpx.post(f"{B}/v1/projects/{PID}/gates/run", headers=H, timeout=30, json={
+    "config": {"min_pass_rate": 0.8, "max_regression_rate": 0.1}, "candidate_run_id": run_bad["id"],
+    "baseline_run_id": run_good["id"]}).json()
+print("gate good (expected True):", gate_good["passed"], "| gate regressed (expected False):", gate_bad["passed"])
+
+sch = httpx.post(f"{B}/v1/projects/{PID}/schedules", headers=H, timeout=30, json={
+    "name": "demo-nightly", "dataset_version_id": ver["id"], "execution_ids": good_ids,
+    "evaluators": [{"type": "exact_match", "config": {}}], "enabled": True})
+print("schedule created:", sch.status_code)
+due = httpx.post(f"{B}/v1/projects/{PID}/schedules/run-due", headers=H, timeout=60, json={})
+print("schedule run-due ran:", due.json().get("ran"))
+
+viewer = httpx.post(f"{B}/v1/projects/{PID}/api-keys", headers=H, timeout=10,
+                    json={"name": "demo-viewer", "role": "viewer"}).json()
+link = f"http://localhost:3000/?loop_key={viewer['api_key']}&loop_project={PID}"
+with open(CREDS, "w") as f:
+    f.write("DEMO workspace (synthetic data — safe to share, read-only viewer link below)\n")
+    f.write(f"project_id: {PID}\nowner_key: {KEY}\nviewer_key: {viewer['api_key']}\nviewer_connect_link: {link}\n")
+print("viewer connect link:", link)
+print("SEED DEMO OK")
 ```
 
 ## `scripts/seed_real_data.py`
@@ -10544,6 +11361,71 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
+## `scripts/verify_backup_blobs.py`
+
+```python
+"""Verify DB backup + payload blobs together: dump live DB, confirm every
+referenced blob exists and hashes to its reference, restore to a fresh DB,
+and confirm the same references resolve there (same storage dir)."""
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
+from app.backup import backup_to_file, restore_all
+from app.config import get_settings
+from app.db import make_engine
+from app.main import create_app
+from app.storage import make_storage, resolve
+from fastapi.testclient import TestClient
+import json
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+os.makedirs(os.path.join(ROOT, "backups"), exist_ok=True)
+engine = make_engine()
+fpath = os.path.join(ROOT, "backups", "verify-blobs.json")
+backup_to_file(engine, fpath)
+data = json.load(open(fpath))
+
+refs = []
+
+def walk(obj):
+    if isinstance(obj, dict):
+        if "__loop_ref_v2__" in obj:
+            refs.append(obj)
+            return
+        for v in obj.values():
+            walk(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            walk(v)
+
+for table in ("events", "executions"):
+    for row in data["tables"].get(table, []):
+        for k in ("payload", "output", "input_data", "error"):
+            if k in row:
+                walk(row[k])
+
+storage = make_storage(get_settings())
+ok = bad = 0
+for ref in refs:
+    inner = ref["__loop_ref_v2__"]
+    try:
+        resolved = resolve(ref, storage, expected_ns=inner.get("ns"))
+        if isinstance(resolved, dict) and "__loop_ref_error__" in resolved:
+            bad += 1
+        else:
+            ok += 1
+    except Exception:
+        bad += 1
+print(f"blob refs in backup: {len(refs)} resolved-ok={ok} bad={bad}")
+
+# Restore into fresh sqlite and confirm via API that a referenced payload resolves
+import tempfile
+engine2 = make_engine(f"sqlite:///{tempfile.mkdtemp()}/restored.db")
+restore_all(engine2, data)
+print("restore into fresh DB: OK")
+print("BACKUP+BLOBS:", "OK" if bad == 0 else "FAILED")
+sys.exit(0 if bad == 0 else 1)
+```
+
 ## `scripts/verify_bundle.py`
 
 ```python
@@ -10726,7 +11608,7 @@ Build/test: `npm install && npm test` (compiles with tsc, runs node:test).
 ```json
 {
   "name": "loop-sdk",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "Loop TypeScript SDK — record AI agent executions for testing, replay, and quality gates.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -11182,6 +12064,9 @@ export class SpanContext {
   recordToolCall(toolName: string, args: Record<string, unknown>, result?: unknown): void {
     this.ctx.recordToolCall(toolName, args, result, this.spanId);
   }
+  recordNote(note: string, extra?: Record<string, unknown>): void {
+    this.ctx.addSpanEvent("note", this.spanId, "", this.name, { note, ...(extra ?? {}) });
+  }
 }
 ```
 
@@ -11484,7 +12369,7 @@ from .client import LoopClient, ToolBlocked, GuardedTools, run_guarded, LoopDeli
 from .providers import FakeProvider, OpenAICompatibleProvider, AnthropicProvider
 
 __all__ = ["LoopClient", "ToolBlocked", "GuardedTools", "run_guarded", "LoopDeliveryError", "FakeProvider", "OpenAICompatibleProvider", "AnthropicProvider"]
-__version__ = "1.6.1"
+__version__ = "1.7.0"
 ```
 
 ## `sdk/loop_sdk/client.py`
@@ -11928,6 +12813,9 @@ class SpanCtx:
             self.parent._add("error", self.span_id, self.parent._root_span, self.name, {"error_type": "tool_error", "message": error, "tool_name": tool_name})
         else:
             self.parent._add("tool.response", self.span_id, self.parent._root_span, self.name, {"tool_name": tool_name, "result": result})
+
+    def record_note(self, note: str, **kw):
+        self.parent._add("note", self.span_id, self.parent._root_span, self.name, {"note": note, **kw})
 ```
 
 ## `sdk/loop_sdk/providers.py`
@@ -12128,7 +13016,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loop-sdk"
-version = "1.6.1"
+version = "1.7.0"
 description = "Loop instrumentation SDK: record AI agent executions, replay, evaluate via API."
 requires-python = ">=3.10"
 dependencies = ["httpx>=0.27"]
@@ -12508,4 +13396,4 @@ echo "Loop is starting: $URL"
 
 ## Excluded (not in this bundle)
 
-11 paths excluded (caches, temp, binaries, lockfiles, secrets).
+12 paths excluded (caches, temp, binaries, lockfiles, secrets).

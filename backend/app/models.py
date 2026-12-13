@@ -273,6 +273,23 @@ class OidcState(Base):
     created_at = Column(DateTime(timezone=True), default=now)
 
 
+class SessionToken(Base):
+    """Short-lived dashboard session exchanged from a long-lived API key.
+
+    The browser holds only this token (sessionStorage); the API key itself
+    never needs to persist in browser storage. SDKs keep using API keys.
+    """
+    __tablename__ = "session_tokens"
+    id = Column(String, primary_key=True, default=uid)
+    token_hash = Column(String, nullable=False, unique=True, index=True)
+    project_id = Column(String, ForeignKey("projects.id"), nullable=False, index=True)
+    user_id = Column(String, ForeignKey("users.id"), nullable=True)
+    role = Column(String, nullable=False, default="member")
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=now)
+
+
 class RateHit(Base):
     __tablename__ = "rate_hits"
     id = Column(String, primary_key=True, default=uid)

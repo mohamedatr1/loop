@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { apiPublic } from "../../lib/api";
+import { api, apiPublic, getProject } from "../../lib/api";
 
 const IC = {
   stroke: { fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" as const, strokeLinejoin: "round" as const },
@@ -75,6 +75,25 @@ const CRUMB: Record<string, string> = {
 export function TopBar() {
   const path = usePathname() || "/";
   const [up, setUp] = useState<boolean | null>(null);
+  const [isDemo, setIsDemo] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const attempt = (n: number) => {
+      if (cancelled) return;
+      const pid = getProject();
+      if (!pid) {
+        // Connect-link credentials are stored by the page effect; retry while
+        // hydration completes (slow machines / heavy load can take seconds).
+        if (n < 30) setTimeout(() => attempt(n + 1), 1000);
+        return;
+      }
+      api(`/v1/projects/${pid}`)
+        .then((p) => { if (!cancelled && String(p.name || "").toLowerCase().includes("demo")) setIsDemo(true); })
+        .catch(() => { /* not connected yet */ });
+    };
+    attempt(0);
+    return () => { cancelled = true; };
+  }, [path]);
   useEffect(() => {
     let alive = true;
     const probe = () => apiPublic("/health").then(() => alive && setUp(true)).catch(() => alive && setUp(false));
@@ -89,6 +108,7 @@ export function TopBar() {
         <a href="/">Loop</a>
         <span className="sep" aria-hidden="true">/</span>
         <span className="here" aria-current="page">{here}</span>
+        {isDemo && <span className="badge strong" role="status">Demo · synthetic data</span>}
       </nav>
       <div className="topbar-right">
         <span className="health-pill" role="status">

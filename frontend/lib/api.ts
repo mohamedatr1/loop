@@ -2,15 +2,44 @@ const BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
 export function getKey(): string {
   if (typeof window === "undefined") return "";
-  return localStorage.getItem("loop_api_key") || "";
+  // Preferred: short-lived dashboard session token (sessionStorage, tab-scoped).
+  // Fallback: raw API key kept only in sessionStorage while exchange is pending.
+  return sessionStorage.getItem("loop_session")
+    || sessionStorage.getItem("loop_fallback_key")
+    || localStorage.getItem("loop_api_key") || "";
 }
 export function getProject(): string {
   if (typeof window === "undefined") return "";
   return localStorage.getItem("loop_project_id") || "";
 }
 export function setCreds(key: string, project: string) {
-  localStorage.setItem("loop_api_key", key);
+  // Never persist the long-lived API key in localStorage: keep it only as an
+  // ephemeral fallback until establishSession() swaps in a session token.
+  sessionStorage.setItem("loop_fallback_key", key);
+  localStorage.removeItem("loop_api_key");
   localStorage.setItem("loop_project_id", project);
+}
+
+/**
+ * Exchange a long-lived API key for a short-lived (8h) dashboard session
+ * token. Returns true on success (browser then holds only the session).
+ */
+export async function establishSession(apiKey: string): Promise<boolean> {
+  try {
+    const r = await fetch(`${BASE}/v1/auth/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: apiKey }),
+    });
+    if (!r.ok) return false;
+    const d = await r.json();
+    sessionStorage.setItem("loop_session", d.session_token);
+    sessionStorage.removeItem("loop_fallback_key");
+    localStorage.removeItem("loop_api_key");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function api(path: string, opts: RequestInit = {}): Promise<any> {

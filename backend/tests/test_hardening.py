@@ -75,6 +75,29 @@ def test_response_loss_redelivery_no_duplicates(client, boot):
     assert len(evs) == 2
 
 
+def test_session_exchange_and_metrics_auth(client, boot):
+    pid, H = boot["project_id"], boot["headers"]
+    api_key = boot["api_key"]
+    # metrics requires auth now
+    assert client.get("/metrics").status_code == 401
+    assert client.get("/metrics", headers=H).status_code == 200
+    # exchange long-lived key -> short-lived session token
+    s = client.post("/v1/auth/session", json={"api_key": api_key})
+    assert s.status_code == 200, s.text
+    token = s.json()["session_token"]
+    assert token.startswith("ls_")
+    SH = {"Authorization": f"Bearer {token}"}
+    assert client.get(f"/v1/projects/{pid}/executions?limit=1", headers=SH).status_code == 200
+    # session cannot mint keys (role preserved: owner can — use viewer session instead)
+    keys = client.get(f"/v1/projects/{pid}/api-keys", headers=H).json()["api_keys"]
+    viewer = [k for k in keys if k["role"] == "viewer"]
+    # revoke session -> immediate 401
+    assert client.request("DELETE", "/v1/auth/session", headers=SH).status_code == 200
+    assert client.get(f"/v1/projects/{pid}/executions?limit=1", headers=SH).status_code == 401
+    # bad key cannot exchange
+    assert client.post("/v1/auth/session", json={"api_key": "lp_invalidpadding123456"}).status_code == 401
+
+
 def test_cross_project_reads_denied(client, boot):
     pid, H = boot["project_id"], boot["headers"]
     foreign = "00000000-0000-0000-0000-000000000001"

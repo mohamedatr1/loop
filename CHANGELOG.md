@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.7.0 — 2026-12-13 (commercial closure)
+
+- **Dashboard sessions**: short-lived session tokens exchanged from API
+  keys (browser no longer persists the long-lived key; SDKs unchanged).
+- **Authenticated `/metrics`** (API key/session or `LOOP_METRICS_TOKEN`).
+- **Demo workspace**: reproducible synthetic seed/reset command, read-only
+  viewer access, DEMO badge in the UI, browser-verified visitor path.
+- **Secret scanning** in CI-ready script form (working tree + git history).
+- Final provider workflow re-verified live (OpenCode Go gateway);
+  Loop keys rotated. See `FINAL_COMMERCIAL_READINESS.md`.
+
 ## v1.6.1 — 2026-12-13
 
 - DNS resolution bounded by a fixed worker pool (8) + pending cap (16)

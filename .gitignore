@@ -16,3 +16,6 @@ pg_uri.txt
 pgdata-live/
 pg_uri_live.txt
 backups/
+
+demo-creds.txt
+pg_uri_live.txt

@@ -2,7 +2,7 @@
 // Section pages: Datasets, Evaluations, Replays, Quality gates, Settings, System health.
 // Flat sections with hairline borders — no floating cards.
 import { useEffect, useState } from "react";
-import { api, apiPublic, getProject } from "../lib/api";
+import { api, apiPublic, getKey, getProject } from "../lib/api";
 
 function Head({ title, desc, action }: { title: string; desc: string; action?: React.ReactNode }) {
   return (
@@ -236,7 +236,7 @@ function SchedulesBlock() {
   }
   async function del(id: string) {
     const p = getProject();
-    try { await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/schedules/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` } }); load(); }
+    try { await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/schedules/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${getKey()}` } }); load(); }
     catch { /* refresh below */ }
   }
   return (
@@ -382,7 +382,7 @@ export function SettingsSection() {
     if (!confirm("Permanently delete this project and all its executions, datasets, and keys? This cannot be undone.")) return;
     try {
       const r = await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}`, {
-        method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` },
+        method: "DELETE", headers: { Authorization: `Bearer ${getKey()}` },
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d?.error?.message || `HTTP ${r.status}`);
@@ -394,7 +394,7 @@ export function SettingsSection() {
     const p = getProject();
     try {
       await fetch(`${process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000"}/v1/projects/${p}/api-keys/${id}`, {
-        method: "DELETE", headers: { Authorization: `Bearer ${localStorage.getItem("loop_api_key")}` },
+        method: "DELETE", headers: { Authorization: `Bearer ${getKey()}` },
       });
       load();
     } catch (e: any) { setErr(String(e.message || e)); }

@@ -26,8 +26,9 @@ def test_promote_and_metrics(client, boot):
         "dataset_version_id": d["dataset_version_id"], "execution_ids": [out["execution_id"]],
         "evaluators": [{"type": "exact_match", "config": {}}, {"type": "required_tool", "config": {}}]}).json()
     assert run["metrics"]["deterministic_pass_rate"] == 1.0
-    # metrics endpoint (prometheus text, counts only)
-    m = client.get("/metrics")
+    # metrics endpoint: authenticated (API key or LOOP_METRICS_TOKEN)
+    assert client.get("/metrics").status_code == 401
+    m = client.get("/metrics", headers=H)
     assert m.status_code == 200 and "loop_executions_total" in m.text and "loop_events_total" in m.text
 
 

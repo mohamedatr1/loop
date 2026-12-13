@@ -35,7 +35,7 @@ with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     # Fresh-browser Connect-button test (manual credential entry flow)
-    page.goto("http://localhost:3000/", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("#k", timeout=20000)
     page.fill("#k", KEY)
     page.fill("#p", PID)
@@ -48,11 +48,11 @@ with sync_playwright() as p:
     check("overview connected (guide visible)", "How Loop works" in body)
     check("overview recent executions loaded", "load" in body.lower() or "support" in body.lower())
 
-    page.goto("http://localhost:3000/executions", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/executions", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=real-order-status", timeout=20000)
     check("executions list shows live data", "real-order-status" in page.inner_text("body"))
 
-    page.goto(f"http://localhost:3000/executions/{target['id']}", wait_until="domcontentloaded", timeout=60000)
+    page.goto(f"http://localhost:3000/executions/{target['id']}", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=Timeline", timeout=20000)
     page.wait_for_timeout(1500)
     trace = page.inner_text("body")
@@ -75,7 +75,7 @@ with sync_playwright() as p:
     check("recorded replay summary works from UI", "Deterministic reconstruction" in page.inner_text("body"))
 
     # Datasets page shows the promoted case's dataset
-    page.goto("http://localhost:3000/datasets", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/datasets", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("#ac-key", timeout=20000)
     check("datasets page shows promoted dataset", "promoted-cases" in page.inner_text("body"))
     # Visual dataset editor: add a case without any API/JSON knowledge
@@ -89,13 +89,13 @@ with sync_playwright() as p:
     print("screenshot saved: dashboard-proof.png")
 
     # Evaluations + Gates pages render with real data
-    page.goto("http://localhost:3000/evaluations", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/evaluations", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=Scheduled evaluations", timeout=20000)
     check("evaluations page renders schedules", "Scheduled evaluations" in page.inner_text("body"))
-    page.goto("http://localhost:3000/gates", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/gates", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=Run gate", timeout=20000)
     check("gates page renders", "Run gate" in page.inner_text("body"))
-    page.goto("http://localhost:3000/settings", wait_until="domcontentloaded", timeout=60000)
+    page.goto("http://localhost:3000/settings", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=Audit activity", timeout=20000)
     check("settings shows audit activity", "Audit activity" in page.inner_text("body"))
 

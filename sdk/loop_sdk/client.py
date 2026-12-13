@@ -436,3 +436,6 @@ class SpanCtx:
             self.parent._add("error", self.span_id, self.parent._root_span, self.name, {"error_type": "tool_error", "message": error, "tool_name": tool_name})
         else:
             self.parent._add("tool.response", self.span_id, self.parent._root_span, self.name, {"tool_name": tool_name, "result": result})
+
+    def record_note(self, note: str, **kw):
+        self.parent._add("note", self.span_id, self.parent._root_span, self.name, {"note": note, **kw})

@@ -14,7 +14,7 @@ from . import models
 from .config import get_settings
 from .db import Base, SessionLocal, get_db, make_engine
 from .redaction import RedactionError, redact
-from .security import audit, check_rate, get_credential, hash_key, hash_password, mint_key, require_project, verify_password
+from .security import audit, check_rate, get_credential, hash_key, hash_password, mint_key, mint_session_token, require_project, resolve_actor, verify_password
 from . import evaluators as ev_engine
 from .replay import compare_executions, live_simulation, recorded_replay
 from .gates import evaluate_gate
@@ -257,6 +257,10 @@ class OidcCallbackReq(BaseModel):
     state: Optional[str] = None
 
 
+class SessionReq(BaseModel):
+    api_key: str
+
+
 class ForgotReq(BaseModel):
     email: str
 
@@ -381,10 +385,17 @@ def create_app(engine=None) -> FastAPI:
         return {"status": "ok", "service": "loop", "version": __version__}
 
     @app.get("/metrics")
-    def metrics(db: Session = Depends(db_dep)):
+    def metrics(request: Request, db: Session = Depends(db_dep)):
         """Prometheus-compatible metrics (aggregate counts only, no payloads).
 
-        Restrict at your reverse proxy in production."""
+        Protected: requires a valid API key/session OR the dedicated
+        LOOP_METRICS_TOKEN bearer (for scrapers). Unauthenticated -> 401."""
+        auth = request.headers.get("authorization") or ""
+        raw = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if settings.metrics_token and raw and hmac.compare_digest(raw, settings.metrics_token):
+            pass  # scraper token accepted
+        else:
+            resolve_actor(raw or request.headers.get("x-api-key"), db)  # raises 401 if invalid/missing
         import time as _time
         lines = ["# HELP loop_uptime_seconds Process uptime in seconds",
                  "# TYPE loop_uptime_seconds gauge",
@@ -438,6 +449,29 @@ def create_app(engine=None) -> FastAPI:
         return {"organization": {"id": org.id, "name": org.name}, "user": {"id": user.id, "email": user.email},
                 "project": {"id": proj.id, "name": proj.name}, "environment": req.environment,
                 "api_key": raw, "api_key_note": "Shown once. Store it securely; only its hash is persisted."}
+
+    # ---------- dashboard sessions (exchange long-lived key -> short-lived session) ----------
+    @app.post("/v1/auth/session")
+    def create_session(req: SessionReq, db: Session = Depends(db_dep)):
+        check_rate(f"session:{hash_key(req.api_key)[:12]}", 10, db=db, backend=settings.rate_limit_backend)
+        actor = resolve_actor(req.api_key, db)  # validates lp_ key (or existing session)
+        raw, h = mint_session_token()
+        expires = datetime.now(timezone.utc) + timedelta(hours=8)
+        row = models.SessionToken(token_hash=h, project_id=actor.project_id, user_id=actor.user_id,
+                                  role=actor.role, expires_at=expires)
+        db.add(row); db.commit()
+        return {"session_token": raw, "expires_at": expires.isoformat(), "project_id": actor.project_id, "role": actor.role}
+
+    @app.delete("/v1/auth/session")
+    def revoke_session(request: Request, db: Session = Depends(db_dep)):
+        auth = request.headers.get("authorization") or ""
+        raw = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if raw.startswith("ls_"):
+            row = db.query(models.SessionToken).filter_by(token_hash=hash_key(raw)).first()
+            if row:
+                row.revoked_at = datetime.now(timezone.utc)
+                db.commit()
+        return {"revoked": True}
 
     # ---------- accounts: register / login ----------
     @app.post("/v1/auth/register", status_code=201)

@@ -61,7 +61,51 @@ def check_rate(key_id: str, limit_per_min: int, db=None, backend: str = "memory"
     b.append(now_t)
 
 
-def get_credential(request: Request, authorization: str | None = Header(None), x_api_key: str | None = Header(None)) -> models.ApiCredential:
+def mint_session_token() -> tuple[str, str]:
+    raw = "ls_" + secrets.token_urlsafe(32)
+    return raw, hash_key(raw)
+
+
+class _Actor:
+    """Resolved caller (API key or dashboard session) with the attributes
+    route handlers rely on. Session actors carry the session's project/role."""
+
+    def __init__(self, id_, project_id, user_id, role):
+        self.id = id_
+        self.project_id = project_id
+        self.user_id = user_id
+        self.role = role
+
+
+def _aware(dt):
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def resolve_actor(raw: str | None, db: Session):
+    """Resolve a bearer token: 'lp_' API keys (SDK/programmatic) or 'ls_'
+    short-lived dashboard sessions exchanged from an API key."""
+    if not raw:
+        raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key required"}})
+    if raw.startswith("lp_"):
+        cred = db.query(models.ApiCredential).filter_by(key_hash=hash_key(raw)).first()
+        if not cred or cred.revoked_at is not None:
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid or revoked API key"}})
+        if cred.expires_at and _aware(cred.expires_at) < datetime.now(timezone.utc):
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key expired"}})
+        cred.last_used_at = datetime.now(timezone.utc)
+        db.commit()
+        return cred
+    if raw.startswith("ls_"):
+        sess = db.query(models.SessionToken).filter_by(token_hash=hash_key(raw)).first()
+        if not sess or sess.revoked_at is not None:
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid or revoked session"}})
+        if _aware(sess.expires_at) < datetime.now(timezone.utc):
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "session expired"}})
+        return _Actor(f"ses:{sess.id}", sess.project_id, sess.user_id, sess.role)
+    raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key required"}})
+
+
+def get_credential(request: Request, authorization: str | None = Header(None), x_api_key: str | None = Header(None)):
     from sqlalchemy.orm import sessionmaker
     _engine = getattr(request.app.state, "engine", None)
     db = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)() if _engine is not None else next(get_db())
@@ -71,19 +115,11 @@ def get_credential(request: Request, authorization: str | None = Header(None), x
         raw = authorization[7:].strip()
     elif x_api_key:
         raw = x_api_key.strip()
-    if not raw or not raw.startswith("lp_"):
-        raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key required"}})
-    cred = db.query(models.ApiCredential).filter_by(key_hash=hash_key(raw)).first()
-    if not cred or cred.revoked_at is not None:
-        raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "invalid or revoked API key"}})
-    if cred.expires_at and (cred.expires_at if cred.expires_at.tzinfo else cred.expires_at.replace(tzinfo=timezone.utc)) < datetime.now(timezone.utc):
-        raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "API key expired"}})
+    actor = resolve_actor(raw, db)
     _s = get_settings()
-    check_rate(cred.id, _s.rate_limit_per_minute, db=db, backend=_s.rate_limit_backend)
-    cred.last_used_at = datetime.now(timezone.utc)
-    db.commit()
+    check_rate(actor.id, _s.rate_limit_per_minute, db=db, backend=_s.rate_limit_backend)
     try:
-        yield cred
+        yield actor
     finally:
         db.close()
 

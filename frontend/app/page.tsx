@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, apiPublic, getKey, getProject, postPublic, setCreds } from "../lib/api";
+import { api, apiPublic, establishSession, getKey, getProject, postPublic, setCreds } from "../lib/api";
 
 export default function Overview() {
   const [health, setHealth] = useState<any>(null);
@@ -48,6 +48,7 @@ export default function Overview() {
         setCreds(lk, lp);
         setKey(lk); setProj(lp);
         window.history.replaceState({}, "", window.location.pathname);
+        void establishSession(lk);
       } else {
         setKey(getKey()); setProj(getProject());
       }
@@ -93,7 +94,7 @@ export default function Overview() {
                 try { keys = JSON.parse(localStorage.getItem("loop_project_keys") || "{}"); } catch { keys = {}; }
                 setProj(pid);
                 setCreds(keys[pid] || key, pid);
-                setTimeout(load, 0);
+                void establishSession(keys[pid] || key).then(() => load());
               }}>
                 {orgProjects.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.execution_count} executions</option>)}
               </select>
@@ -122,6 +123,7 @@ export default function Overview() {
                 if (!key.trim() || !proj.trim()) { setConnMsg("Enter both your API key and project ID first."); return; }
                 setCreds(key.trim(), proj.trim());
                 setConnMsg("Connecting…");
+                await establishSession(key.trim());
                 load();
               }}>Connect</button>
               <span className="small muted">First run: POST <code>/v1/auth/bootstrap</code>, or create an account.</span>
@@ -141,7 +143,7 @@ export default function Overview() {
                   if (Array.isArray(d.projects)) {
                     localStorage.setItem("loop_project_keys", JSON.stringify(Object.fromEntries(d.projects.map((p: any) => [p.project_id, p.api_key]))));
                   }
-                  setCreds(d.api_key, d.project_id); setErr(""); load();
+                  setCreds(d.api_key, d.project_id); await establishSession(d.api_key); setErr(""); load();
                 }
                 catch (e: any) { setErr(String(e.message || e)); }
               }}>Sign in</button>
@@ -196,7 +198,7 @@ export default function Overview() {
               <button className="btn" onClick={async () => {
                 try {
                   const d = await postPublic("/v1/auth/register", { email, password, org_name: orgName || "My Organization", project_name: projName || "my-agent-project" });
-                  setCreds(d.api_key, d.project.id); setErr(""); load();
+                  setCreds(d.api_key, d.project.id); await establishSession(d.api_key); setErr(""); load();
                 } catch (e: any) { setErr(String(e.message || e)); }
               }}>Create account & project</button>
               <span className="small muted">Requires LOOP_ALLOW_REGISTRATION=true on the server.</span>

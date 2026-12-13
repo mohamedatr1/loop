@@ -435,4 +435,7 @@ export class SpanContext {
   recordToolCall(toolName: string, args: Record<string, unknown>, result?: unknown): void {
     this.ctx.recordToolCall(toolName, args, result, this.spanId);
   }
+  recordNote(note: string, extra?: Record<string, unknown>): void {
+    this.ctx.addSpanEvent("note", this.spanId, "", this.name, { note, ...(extra ?? {}) });
+  }
 }
