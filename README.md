@@ -48,7 +48,7 @@ process kill; best-effort drops are counted, never reported as delivered.
 
 Install the CLI too: `pip install -e backend` (provides the `loop` command).
 One-command launch (PostgreSQL + backend + dashboard): `.\start.ps1` (Windows) or `./start.sh`.
-Run the test suite: `pytest backend/tests sdk/tests -q` (81 tests) and `cd sdk-ts && npm test` (11 tests).
+Run the test suite: `pytest backend/tests sdk/tests -q` (100 tests) and `cd sdk-ts && npm test` (11 tests).
 Real-PostgreSQL run (no Docker): `pip install pgserver && python scripts/run_postgres_tests.py`
 Browser E2E (Playwright click-through): `python scripts/e2e_browser.py`
 Backup/restore: `loop backup create --file backup.json` / `loop backup restore --file backup.json`

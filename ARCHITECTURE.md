@@ -46,8 +46,11 @@ the ingestion transaction commits) removes a batch.
   spool-full raise backpressure in strict mode; nothing is discarded.
 - **Python best-effort**: exhausted batches are dropped only per policy,
   counted in `dropped_events`/`dropped_batches` with `last_delivery_error`.
-- **TypeScript**: same retain-until-ack semantics in memory (narrower
-  contract: no crash spool — documented in `sdk-ts/src/client.ts`).
+- **TypeScript (Node)**: same retain-until-ack semantics, plus an
+  equivalent fs spool (`spoolDir`, see below) — crash-safe like Python.
+  **TypeScript (browser)**: in-memory retention only (no fs spool in
+  browsers) — the narrower contract is documented in
+  `sdk-ts/src/client.ts`.
 - Worker loops never die on delivery exceptions; bounded backoff applies.
 - TypeScript SDK mirrors this with an equivalent Node fs spool
   (`spoolDir`); without it, TS strict is in-memory retention only —

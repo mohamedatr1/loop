@@ -1,8 +1,8 @@
 # TESTING
 
 Run: `pytest backend/tests sdk/tests -q` (SQLite-backed, deterministic,
-no network, no API keys) — **99 passed**. PostgreSQL: `python
-scripts/run_postgres_tests.py` (pgserver, no Docker) — **99 passed**.
+no network, no API keys) — **100 passed**. PostgreSQL: `python
+scripts/run_postgres_tests.py` (pgserver, no Docker) — **100 passed**.
 TypeScript SDK: `npm test` in `sdk-ts/` — **11 passed**. Browser:
 `python scripts/e2e_browser.py` — **16/16** incl. accessibility checks.
 Hardening suites: `test_storage_security.py` (traversal/forgery/symlink/

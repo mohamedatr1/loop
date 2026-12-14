@@ -14,10 +14,12 @@
  *   deduplicates by client_event_id, so re-delivery cannot duplicate
  *   persisted events. Exactly-once is NOT claimed.
  * - strict: a batch is never discarded before acknowledgement. flush()
- *   and close() throw on failure and the batch stays queued. NOTE the
- *   narrower contract vs the Python SDK: the TS queue is in-memory only
- *   (no crash spool) — a process kill loses queued batches. For
- *   crash-safe strict delivery use the Python SDK with spool_dir.
+ *   and close() throw on failure and the batch stays queued. Durability
+ *   depends on environment: in Node.js, set `spoolDir` for a crash-safe
+ *   on-disk spool (fsync + recovery, parity with the Python SDK). Without
+ *   spoolDir — and always in browsers, which have no fs spool — strict
+ *   delivery is in-memory retention only: a process kill loses queued
+ *   batches (documented narrower contract).
  * - best_effort: exhausted batches are dropped only by the documented
  *   policy, counted in droppedEvents/droppedBatches with
  *   lastDeliveryError as the reason. Dropped data is never reported
@@ -37,11 +39,13 @@ export interface LoopClientOptions {
   fetchFn?: typeof fetch;
   /**
    * Persistent spool directory (Node.js only). When set, every batch is
-   * written atomically (0600, fsync-free rename) BEFORE queueing and
-   * deleted only after server acknowledgement; a new client with the same
-   * directory recovers pending batches with their stable batchIds.
-   * Without spoolDir, strict delivery is in-memory retention only —
-   * a process kill loses queued batches (narrower contract, documented).
+   * written atomically (0600, file fsync + best-effort directory fsync,
+   * rename) BEFORE queueing and deleted only after server
+   * acknowledgement; a new client with the same directory recovers
+   * pending batches with their stable batchIds — crash-safe, mirroring
+   * the Python SDK's spool_dir. Without spoolDir (and in browsers),
+   * strict delivery is in-memory retention only — a process kill loses
+   * queued batches (narrower contract, documented).
    */
   spoolDir?: string;
   maxSpoolBytes?: number;
@@ -275,7 +279,7 @@ export class LoopClient {
         this.deliveredEvents += batch.events.length;
         this.spoolRemove(batch); // deleted ONLY after acknowledgement
       } else if (this.mode === "strict") {
-        throw new LoopDeliveryError(`flush failed; batch ${batch.batchId} retained in queue (in-memory only; the TS SDK has no crash spool)`);
+        throw new LoopDeliveryError(`flush failed; batch ${batch.batchId} retained ${this.spoolDir ? "in on-disk spool" : "in in-memory queue (no spoolDir configured)"} for retry (acknowledgement not received)`);
       } else {
         this.queue.shift();
         this.dropBatch(batch, this.lastDeliveryError || "delivery failed");

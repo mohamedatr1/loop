@@ -40,6 +40,8 @@ export default function Overview() {
     }
   }
   useEffect(() => {
+    // Purge any legacy long-lived keys persisted by older builds.
+    try { localStorage.removeItem("loop_project_keys"); } catch { /* private mode */ }
     // One-click connect link: /?loop_key=lp_...&loop_project=<uuid>
     try {
       const q = new URLSearchParams(window.location.search);
@@ -93,7 +95,11 @@ export default function Overview() {
               <select id="proj-switch" value={proj} onChange={(e) => {
                 const pid = e.target.value;
                 let keys: Record<string, string> = {};
-                try { keys = JSON.parse(localStorage.getItem("loop_project_keys") || "{}"); } catch { keys = {}; }
+                // Per-project keys live ONLY in sessionStorage (tab-scoped,
+                // cleared when the tab closes) — never in localStorage, so a
+                // long-lived key does not persist in the browser indefinitely.
+                try { keys = JSON.parse(sessionStorage.getItem("loop_project_keys") || "{}"); } catch { keys = {}; }
+                localStorage.removeItem("loop_project_keys"); // drop any legacy persisted copy
                 setProj(pid);
                 setCreds(keys[pid] || key, pid);
                 void establishSession(keys[pid] || key).then(() => load());
@@ -143,7 +149,11 @@ export default function Overview() {
                 try {
                   const d = await postPublic("/v1/auth/login", { email, password });
                   if (Array.isArray(d.projects)) {
-                    localStorage.setItem("loop_project_keys", JSON.stringify(Object.fromEntries(d.projects.map((p: any) => [p.project_id, p.api_key]))));
+                    // Tab-scoped sessionStorage only: these long-lived keys are
+                    // used solely to (re)establish short-lived ls_ sessions for
+                    // project switching, and must not persist in localStorage.
+                    sessionStorage.setItem("loop_project_keys", JSON.stringify(Object.fromEntries(d.projects.map((p: any) => [p.project_id, p.api_key]))));
+                    localStorage.removeItem("loop_project_keys");
                   }
                   setCreds(d.api_key, d.project_id); await establishSession(d.api_key); setErr(""); load();
                 }

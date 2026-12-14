@@ -454,7 +454,12 @@ def create_app(engine=None) -> FastAPI:
     @app.post("/v1/auth/session")
     def create_session(req: SessionReq, db: Session = Depends(db_dep)):
         check_rate(f"session:{hash_key(req.api_key)[:12]}", 10, db=db, backend=settings.rate_limit_backend)
-        actor = resolve_actor(req.api_key, db)  # validates lp_ key (or existing session)
+        # Only a long-lived lp_ API key may mint a session. An ls_ session
+        # token must never be exchangeable for a fresh session — otherwise
+        # revoking one session would leave its forked sessions alive.
+        if req.api_key.startswith("ls_"):
+            raise HTTPException(401, detail={"error": {"code": "unauthenticated", "message": "session tokens cannot create new sessions; present a long-lived API key"}})
+        actor = resolve_actor(req.api_key, db)  # validates lp_ key
         raw, h = mint_session_token()
         expires = datetime.now(timezone.utc) + timedelta(hours=8)
         row = models.SessionToken(token_hash=h, project_id=actor.project_id, user_id=actor.user_id,
@@ -1167,22 +1172,29 @@ def create_app(engine=None) -> FastAPI:
             raise HTTPException(422, detail={"error": {"code": "validation", "message": "execution_ids required (Loop evaluates recorded executions; live agent runs are ingested via SDK first)"}})
         run = models.EvaluationRun(project_id=project_id, dataset_version_id=req.dataset_version_id, evaluators=req.evaluators, status="completed")
         db.add(run); db.flush()
+        # Deterministic and judge results are counted SEPARATELY: the
+        # deterministic pass rate must never be improved by a judge pass
+        # compensating for a deterministic failure in the same run.
         results, passed_n, determined_n = [], 0, 0
+        judge_passed_n, judge_determined_n = 0, 0
         for ex in executions:
             exd = execution_to_dict(ex, app.state.storage)
             evs = events_for(db, ex.id, app.state.storage)
             case = _match_case(cases, ex)
             expected = (case.expected if case else {}) or {}
             for spec in req.evaluators:
-                if spec.get("type") == "llm_judge":
+                is_judge = spec.get("type") == "llm_judge"
+                if is_judge:
                     r = run_judge(spec.get("config") or {}, exd, evs, expected,
                                   transport=getattr(app.state, "judge_transport", None))
                 else:
                     r = ev_engine.evaluate_one(spec, exd, evs, expected)
                 if r["passed"] is True:
-                    passed_n += 1; determined_n += 1
+                    if is_judge: judge_passed_n += 1; judge_determined_n += 1
+                    else: passed_n += 1; determined_n += 1
                 elif r["passed"] is False:
-                    determined_n += 1
+                    if is_judge: judge_determined_n += 1
+                    else: determined_n += 1
                 rec = models.EvaluationResult(run_id=run.id, execution_id=ex.id,
                         test_case_id=case.id if case else None, evaluator_type=r["evaluator_type"],
                         evaluator_version=r["evaluator_version"], passed=r["passed"], score=r["score"],
@@ -1195,6 +1207,8 @@ def create_app(engine=None) -> FastAPI:
         metrics = {"sample_count": len(executions), "result_count": len(results),
                    "deterministic_pass_rate": (passed_n / determined_n if determined_n else None),
                    "determined_count": determined_n, "passed_count": passed_n,
+                   "judge_pass_rate": (judge_passed_n / judge_determined_n if judge_determined_n else None),
+                   "judge_passed_count": judge_passed_n, "judge_determined_count": judge_determined_n,
                    "error_rate": (errors / len(executions) if executions else None),
                    "avg_latency_ms": (sum(lat) / len(lat) if lat else None),
                    "total_cost_usd": (sum(costs) if len(costs) == len(executions) and executions else None),

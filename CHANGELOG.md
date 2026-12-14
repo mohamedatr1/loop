@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — review fixes
+
+- **Judge/deterministic separation**: `deterministic_pass_rate` now counts
+  only deterministic evaluators; judge results are reported separately as
+  `judge_pass_rate`. A judge pass can no longer compensate for a
+  deterministic failure in the same run (regression-tested).
+- **Sessions cannot fork**: `POST /v1/auth/session` rejects `ls_` session
+  tokens — only a long-lived `lp_` key mints a session, so revoking a
+  session revokes everything it could have spawned.
+- **Browser keys**: per-project long-lived keys are held only in
+  `sessionStorage` (tab-scoped) for project switching — never
+  `localStorage`; legacy persisted copies are purged on load.
+- **CI browser E2E**: `scripts/e2e_browser.py` seeds its own known
+  synthetic execution (`e2e-order-status`) and no longer depends on
+  live-server data.
+- Docs unified at **100 tests**; `/metrics` auth, TS Node-vs-browser spool
+  contract, and live-provider status corrected in README/PROJECT_PLAN/
+  RESULTS/REMAINING_RISKS/ARCHITECTURE.
+
 ## v1.7.0 — 2026-12-13 (commercial closure)
 
 - **Dashboard sessions**: short-lived session tokens exchanged from API

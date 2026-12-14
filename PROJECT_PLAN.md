@@ -21,7 +21,10 @@ LOOP_TEST_POSTGRES_URL is set.
 | 10 Integration/E2E/failure/security/perf tests | pytest suite, synthetic E2E scenario | VERIFIED |
 | 11 Final review + report | REPORT.md with classified criteria | VERIFIED |
 
-Known constraint: no live provider credentials in this environment, so real
-OpenAI calls are exercised through a verified OpenAI-compatible HTTP adapter
-with httpx transport injection + contract tests using a local stub server;
-the deterministic FakeProvider covers CI without cost. See REPORT.md.
+Known constraint: one provider path is live-verified end-to-end (OpenCode Go
+gateway, muse-ember-1.1-free — see REAL_PROVIDER_E2E.md and
+scripts/final_provider_workflow.py). OpenAI-direct and Anthropic-direct are
+adapter/contract-tested only (no keys were provided for live verification).
+CI runs without network or keys: the deterministic FakeProvider and httpx
+transport-injection stubs cover the provider paths. See REPORT.md and
+FINAL_COMMERCIAL_READINESS.md for the verified/not-verified truth table.

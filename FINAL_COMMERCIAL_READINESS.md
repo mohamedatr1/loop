@@ -19,7 +19,7 @@ those require your infrastructure, credentials, and ongoing operations
 | Real provider | Live muse-ember-1.1-free workflow (completion + tool call + recording + eval + compare + gates + judge leg executed) — `REAL_PROVIDER_E2E.md`, `scripts/final_provider_workflow.py` |
 | Demo environment | `demo-workspace` project seeded via real SDK/API with synthetic data, viewer read-only access proven in browser |
 | Browser E2E | 16/16 main + demo click-throughs (connect feedback, traces, promote, replay, editor, audit, a11y) |
-| Test suites | Python 99 on SQLite + PostgreSQL 16.2 (see RESULTS.md for exact run), TS 11 (incl. spool kill), production check 0 FAIL, audits clean |
+| Test suites | Python 100 on SQLite + PostgreSQL 16.2 (see RESULTS.md for exact run), TS 11 (incl. spool kill), production check 0 FAIL, audits clean |
 | Backup | DB logical backup + blob-dir consistency verified; restore drill exact |
 
 ## Integration truth table (never overstated)

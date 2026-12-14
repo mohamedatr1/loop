@@ -88,6 +88,9 @@ def test_session_exchange_and_metrics_auth(client, boot):
     assert token.startswith("ls_")
     SH = {"Authorization": f"Bearer {token}"}
     assert client.get(f"/v1/projects/{pid}/executions?limit=1", headers=SH).status_code == 200
+    # an ls_ session must NOT be exchangeable for a fresh session (no forking;
+    # revoking the session must revoke everything it could have spawned)
+    assert client.post("/v1/auth/session", json={"api_key": token}).status_code == 401
     # session cannot mint keys (role preserved: owner can — use viewer session instead)
     keys = client.get(f"/v1/projects/{pid}/api-keys", headers=H).json()["api_keys"]
     viewer = [k for k in keys if k["role"] == "viewer"]

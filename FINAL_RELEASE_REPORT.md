@@ -2,6 +2,14 @@
 
 Date: 2026-12-13 · Audits: `FINAL_AUDIT.md` (F1–F12, F13–F18) + `FINAL_CLOSURE_AUDIT.md` (C1–C8) · Residuals: `REMAINING_RISKS.md`.
 
+> **Current state (supersedes the counts below):** v1.7.0 commercial closure
+> plus the review-fix pass — **100 passed** (SQLite and PostgreSQL),
+> TS SDK 11 passed, browser E2E self-seeding and green in CI, Docker image
+> build green in CI. The per-version sections below are the historical
+> record for their releases; see `FINAL_COMMERCIAL_READINESS.md`,
+> `RESULTS.md`, and `REMAINING_RISKS.md` for the current single source of
+> truth.
+
 ## v1.6.0 closure (bounded transport + production guard)
 
 - **Bounded responses (C1/C3)**: `PinnedTransport` now enforces max body
@@ -141,7 +149,7 @@ response-loss idempotency, replay corruption), SDK spool/kill tests.
 | Backup + restore verified (DB + blob refs) | VERIFIED |
 | Cross-tenant access tests | VERIFIED |
 | Full suites + browser E2E | VERIFIED |
-| Docker image build | NOT VERIFIED locally (no Docker here) — GitHub Actions `docker-build` job added; run it on your infrastructure |
+| Docker image build | NOT VERIFIED locally (no Docker here) — GitHub Actions `docker-build` job added and since verified green in CI; still build locally on your infrastructure |
 | Live IdP SSO / SMTP delivery / S3 backend | PARTIALLY VERIFIED (contract/stub tests only; needs your IdP/SMTP/bucket) |
 | Real commercial provider beyond OpenCode Go | PARTIALLY VERIFIED (OpenCode Go gateway live-verified; direct OpenAI/Anthropic keys not exercised) |
 
@@ -153,7 +161,9 @@ response-loss idempotency, replay corruption), SDK spool/kill tests.
 - OIDC `state` is DB-backed (`oidc_states`, PKCE + nonce, atomic single-use)
   — multi-instance safe; SQLite deployments remain single-instance only by
   database choice.
-- `/metrics` unauthenticated by design (aggregate counts only) — restrict at proxy.
+- `/metrics` was unauthenticated at v1.6.0 (aggregate counts only); since
+  v1.7.0 it requires authentication (API key, session, or
+  `LOOP_METRICS_TOKEN`) — see `REMAINING_RISKS.md` R6.
 - TS SDK browser runtimes are in-memory only by design (Node spool covers Node).
 - Local live stack uses pgserver keeper process; production should use managed PostgreSQL + the Compose/proxy configs in `deploy/`.
 - Rotate the OpenCode Go key shared in chat, and mint fresh Loop keys, before real deployment.

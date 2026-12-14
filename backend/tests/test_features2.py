@@ -96,6 +96,35 @@ def test_judge_evaluator_provenance_and_uncertainty(client, boot):
     app.state.judge_transport = None
 
 
+def test_judge_success_cannot_compensate_deterministic_failure(client, boot):
+    """A judge pass in the same run must not improve deterministic_pass_rate
+    or rescue a gate when a deterministic evaluator failed."""
+    pid, H = boot["project_id"], boot["headers"]
+    out = make_execution(client, boot, "judge-vs-det-exec", "hello world")
+    eid = out["execution_id"]
+    app = client.app
+    cfg = {"base_url": "http://judge.local/v1", "model": "judge-model", "confidence_threshold": 0.7}
+    app.state.judge_transport = _judge_transport(_chat({"score": 0.95, "passed": True, "confidence": 0.95, "rationale": "looks fine"}))
+    try:
+        run = client.post(f"/v1/projects/{pid}/evaluations/run", headers=H, json={
+            "execution_ids": [eid],
+            "evaluators": [
+                {"type": "exact_match", "config": {"expected": "something entirely different"}},
+                {"type": "llm_judge", "config": cfg},
+            ]}).json()
+    finally:
+        app.state.judge_transport = None
+    by_type = {r["evaluator_type"]: r["passed"] for r in run["results"]}
+    assert by_type["exact_match"] is False and by_type["llm_judge"] is True
+    m = run["metrics"]
+    assert m["deterministic_pass_rate"] == 0.0, m  # judge pass did NOT compensate
+    assert m["judge_pass_rate"] == 1.0, m
+    assert m["passed_count"] == 0 and m["determined_count"] == 1
+    gate = client.post(f"/v1/projects/{pid}/gates/run", headers=H, json={
+        "config": {"min_pass_rate": 0.5}, "candidate_run_id": run["id"]}).json()
+    assert gate["passed"] is False, gate
+
+
 def test_human_review_flow(client, boot):
     pid, H = boot["project_id"], boot["headers"]
     out = make_execution(client, boot, "review-exec", "hello world")

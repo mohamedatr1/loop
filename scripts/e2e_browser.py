@@ -1,7 +1,11 @@
 """Real browser E2E: drives the actual Loop dashboard UI in Chromium.
 
-Flow: open one-click connect link -> overview shows guide + live data ->
-Executions list loads -> open the real provider run's trace -> click
+Self-contained: the test first ensures its own known synthetic execution
+(external_id "e2e-order-status") exists via the SDK, so it never depends on
+whatever data happens to be on the server (local dev vs fresh CI database).
+
+Flow: manual Connect -> one-click connect link -> overview shows guide +
+data -> Executions list loads -> open the e2e trace -> click
 "Promote to dataset" -> click "Recorded replay". Asserts on visible UI text.
 Writes dashboard-proof.png. Exit 0 only if every assertion passes.
 """
@@ -17,11 +21,35 @@ KEY = re.search(r"API Key: (\S+)", creds).group(1)
 LINK = f"http://localhost:3000/?loop_key={KEY}&loop_project={PID}"
 H = {"Authorization": f"Bearer {KEY}"}
 
-# Resolve the real provider run id via API (navigation target only; all
-# assertions below are on rendered UI).
-exs = httpx.get(f"http://127.0.0.1:8000/v1/projects/{PID}/executions?limit=50&agent_name=real-support-agent",
-                headers=H, timeout=10).json()["executions"]
-target = [e for e in exs if e["external_id"] == "real-order-status"][0]
+# Ensure the known synthetic e2e execution exists (idempotent — reused on
+# reruns, created fresh on an empty CI database). Navigation target only;
+# all assertions below are on rendered UI.
+sys.path.insert(0, os.path.join(ROOT, "sdk"))
+from loop_sdk import LoopClient  # noqa: E402
+
+
+def _find_e2e():
+    exs = httpx.get(f"http://127.0.0.1:8000/v1/projects/{PID}/executions?limit=50&agent_name=e2e-support-agent",
+                    headers=H, timeout=10).json()["executions"]
+    hits = [e for e in exs if e["external_id"] == "e2e-order-status"]
+    return hits[0] if hits else None
+
+
+target = _find_e2e()
+if target is None:
+    client = LoopClient("http://127.0.0.1:8000", api_key=KEY, project_id=PID, mode="strict")
+    with client.execution("e2e-support-agent", model="e2e-model", environment="ci-e2e",
+                          external_id="e2e-order-status") as ex:
+        with ex.span("conversation") as span:
+            span.record_model_call("e2e-model", {"messages": 1, "tools": True},
+                                   {"content": "Order A-1042 has been shipped via DHL."},
+                                   usage={"prompt_tokens": 20, "completion_tokens": 8, "total_tokens": 28})
+            span.record_tool_call("get_order_status", {"order_id": "A-1042"},
+                                  result={"order_id": "A-1042", "status": "shipped", "carrier": "DHL"})
+        ex.output = "Order A-1042 has been shipped via DHL."
+    client.close()
+    target = _find_e2e()
+assert target, "e2e-order-status execution could not be seeded"
 print("target execution:", target["id"], target["external_id"])
 
 failures = []
@@ -46,18 +74,18 @@ with sync_playwright() as p:
     page.wait_for_timeout(3000)
     body = page.inner_text("body")
     check("overview connected (guide visible)", "How Loop works" in body)
-    check("overview recent executions loaded", "load" in body.lower() or "support" in body.lower())
+    check("overview recent executions loaded", "e2e-support-agent" in body)
 
     page.goto("http://localhost:3000/executions", wait_until="domcontentloaded", timeout=180000)
-    page.wait_for_selector("text=real-order-status", timeout=20000)
-    check("executions list shows live data", "real-order-status" in page.inner_text("body"))
+    page.wait_for_selector("text=e2e-order-status", timeout=20000)
+    check("executions list shows live data", "e2e-order-status" in page.inner_text("body"))
 
     page.goto(f"http://localhost:3000/executions/{target['id']}", wait_until="domcontentloaded", timeout=180000)
     page.wait_for_selector("text=Timeline", timeout=20000)
     page.wait_for_timeout(1500)
     trace = page.inner_text("body")
     check("trace timeline shows tool.request", "tool.request" in trace)
-    check("trace shows real shipped output", "shipped" in trace.lower())
+    check("trace shows shipped output", "shipped" in trace.lower())
 
     page.get_by_role("button", name="Promote to dataset").click()
     try:
