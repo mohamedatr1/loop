@@ -46,13 +46,15 @@ export default function Overview() {
       const lk = q.get("loop_key"), lp = q.get("loop_project");
       if (lk && lp) {
         setCreds(lk, lp);
-        setKey(lk); setProj(lp);
+        setProj(lp); // never display the credential in the form
         window.history.replaceState({}, "", window.location.pathname);
-        void establishSession(lk);
+        void establishSession(lk).then(() => load());
       } else {
-        setKey(getKey()); setProj(getProject());
+        // Intentionally do NOT prefill the key field: getKey() may return a
+        // live ls_ session token, which must never be shown on screen.
+        setProj(getProject());
       }
-    } catch { setKey(getKey()); setProj(getProject()); }
+    } catch { setProj(getProject()); }
     load();
   }, []);
 
@@ -111,7 +113,7 @@ export default function Overview() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
               <div className="field" style={{ marginBottom: 0 }}>
                 <label htmlFor="k">API key</label>
-                <input id="k" className="mono" value={key} onChange={(e) => setKey(e.target.value)} placeholder="lp_…" autoComplete="off" spellCheck={false} />
+                <input id="k" type="password" className="mono" value={key} onChange={(e) => setKey(e.target.value)} placeholder="lp_…" autoComplete="off" spellCheck={false} />
               </div>
               <div className="field" style={{ marginBottom: 0 }}>
                 <label htmlFor="p">Project ID</label>
@@ -123,10 +125,10 @@ export default function Overview() {
                 if (!key.trim() || !proj.trim()) { setConnMsg("Enter both your API key and project ID first."); return; }
                 setCreds(key.trim(), proj.trim());
                 setConnMsg("Connecting…");
-                await establishSession(key.trim());
+                if (await establishSession(key.trim())) setKey(""); // hide the credential once connected
                 load();
               }}>Connect</button>
-              <span className="small muted">First run: POST <code>/v1/auth/bootstrap</code>, or create an account.</span>
+              <span className="small muted">Masked while typing and never shown after connecting. First run: POST <code>/v1/auth/bootstrap</code>, or create an account.</span>
             </div>
             {connMsg && <p className="small" role="status" style={{ marginTop: 10, fontWeight: connMsg.startsWith("Connected") ? 600 : 400 }}>{connMsg}</p>}
           </>)}

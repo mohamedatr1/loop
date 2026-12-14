@@ -52,7 +52,6 @@ Run the test suite: `pytest backend/tests sdk/tests -q` (81 tests) and `cd sdk-t
 Real-PostgreSQL run (no Docker): `pip install pgserver && python scripts/run_postgres_tests.py`
 Browser E2E (Playwright click-through): `python scripts/e2e_browser.py`
 Backup/restore: `loop backup create --file backup.json` / `loop backup restore --file backup.json`
-Bundle the whole project into one file: `python scripts/generate_all_project.py` → `all_project_loop.md`
 Frontend: `cd frontend; npm install; npm run dev` (set `NEXT_PUBLIC_API_BASE`).
 
 Docker (production-shaped): `docker compose up --build` — see OPERATIONS.md.
