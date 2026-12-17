@@ -6,10 +6,11 @@ Loop turns real AI-agent execution failures into reproducible, versioned
 regression tests and CI quality gates. Provider-neutral core; Python SDK;
 FastAPI backend; Next.js operations UI; CLI for CI.
 
-## Quick start (local, no Docker)
+## Quick start (local)
 
 ```powershell
-cd D:\loop
+git clone https://github.com/mohamedatr1/loop.git
+cd loop
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r backend\requirements.txt
